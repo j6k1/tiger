@@ -18,7 +18,7 @@ pub(crate) const SCALE:f32 = 512.;
 
 impl<BE,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<Arr2<i16, NI, NO>, Arr<i16, NO>, NI, NO> for DeviceSimd<BE>
     where BE: Backend,
-          [(); NO*2]: {
+          [(); NO*2]: Sized {
     type RealOutput = Arr<f32,{NO*2}>;
     fn quantization(&self, units: &Arr2<f32, NI, NO>, bias: &Arr<f32, NO>)
         -> Result<(f32,usize,f32,f32,Arr2<i16, NI, NO>, Arr<i16, NO>),SpecializationError> {
@@ -26,12 +26,12 @@ impl<BE,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<Arr2<i
 
         for (row, mut qrow) in units.iter().zip(qunits.iter_mut()) {
             for (&w, qw) in row.iter().zip(qrow.iter_mut()) {
-                *qw = (w * SCALE) as i16;
+                *qw = (w * SCALE).clamp(-SCALE,SCALE - 1.) as i16;
             }
         }
 
         let qbias = bias.iter().map(|&b| {
-            (b * SCALE) as i16
+            (b * SCALE).clamp(i16::MIN as f32 / 2., i16::MAX as f32 / 2.) as i16
         }).collect::<Vec<i16>>();
 
         fn insert(acc: &mut [f32;18],max_size:usize,mut current_size:usize,w:f32) -> usize {
@@ -370,7 +370,7 @@ impl<BE,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<Arr2<i
 impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluation<i8,Arr2<i16, NI, NO>, Arr<i16, NO>, NI, NO> for DeviceSimd<BE>
     where BE: Backend,
           for<'a,'b> VectorMut<'a,i16,NO,BE>: AddAssign<Vector<'b,i16,NO,BE>>,
-          [(); NO*2]: {
+          [(); NO*2]: Sized {
     type Output = Arr<i16,{NO*2}>;
 
     fn forward_feature_transform<'a>(&self, bias: &Arr<i16, NO>, units: &Arr2<i16, NI, NO>, input: HalfKPView<'a, NI>) -> Result<Self::Output, EvaluateError> {
@@ -401,7 +401,7 @@ impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluationScalin
           for<'a,'b> VectorMut<'a,i16,NO,BE>: AddAssign<Vector<'b,i16,NO,BE>>,
           for<'a> Vector<'a,i16,{NO*2},BE>: TryFrom<&'a [i16],Error=InstantiationError> +
                                             Shr<usize,Output=AccVector<i16,{NO*2},BE>>,
-          [(); NO*2]: {
+          [(); NO*2]: Sized {
     type ScaledOutput = Arr<i8,{NO*2}>;
 
     fn forward_feature_transform_scaling<'a>(&self, shift: usize, input: &<Self as DeviceFeatureTransformEvaluation<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO>>::Output) -> Result<Self::ScaledOutput, EvaluateError> {
@@ -416,7 +416,7 @@ impl<BE,const NI: usize,const NO: usize> DeviceDiffFeatureTransform<i8,HalfKPDif
           Arr<i16,{NO*2}>: TryFrom<Vec<i16>,Error=TypeConvertError>,
           for<'a> VectorView<'a,i16,NO>: From<&'a Vector<'a,i16,NO,BE>>,
           for<'a,'b> VectorMut<'a,i16,NO,BE>: LinearCombination<VectorView<'b,i16,NO>,SignInt<i16>>,
-          [(); NO*2]: {
+          [(); NO*2]: Sized {
     fn forward_diff_feature_transform(&self, _: &Arr<i16, NO>, units: &Arr2<i16, NI, NO>, input: &HalfKPDiff<SignInt<i16>>, partial_input: &Self::Output) -> Result<Self::Output, EvaluateError> {
         let mut r = partial_input.to_vec();
 
