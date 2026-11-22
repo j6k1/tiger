@@ -369,19 +369,16 @@ impl<BE,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<Arr2<i
 }
 impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluation<i8,Arr2<i16, NI, NO>, Arr<i16, NO>, NI, NO> for DeviceSimd<BE>
     where BE: Backend,
-          for<'a,'b> VectorMut<'a,i16,NO,BE>: AddAssign<Vector<'b,i16,NO,BE>>,
+          for<'a,'b> VectorMut<'a,i32,NO,BE>: AddAssign<Vector<'b,i16,NO,BE>>,
           [(); NO*2]: Sized {
-    type Output = Arr<i16,{NO*2}>;
+    type Output = Arr<i32,{NO*2}>;
 
     fn forward_feature_transform<'a>(&self, bias: &Arr<i16, NO>, units: &Arr2<i16, NI, NO>, input: HalfKPView<'a, NI>) -> Result<Self::Output, EvaluateError> {
         let units = Matrix::<i16,NI,NO,BE>::try_from(units.as_raw_slice())?;
 
         let bias = bias.as_raw_slice();
 
-        let mut result = [0i16;NO*2];
-
-        result[..NO].copy_from_slice(bias);
-        result[NO..].copy_from_slice(bias);
+        let mut result = [0i32;NO*2];
 
         for (rs,indexes) in result.chunks_exact_mut(NO).zip(input.iter()) {
             let mut r = VectorMut::try_from(rs)?;
@@ -389,6 +386,8 @@ impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluation<i8,Ar
             for &i in indexes.iter() {
                 r += units.row(i);
             }
+
+            r += Vector::try_from(bias)?;
         }
 
         Ok(Arr::try_from(result)?)
@@ -396,11 +395,11 @@ impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluation<i8,Ar
 }
 impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluationScaling<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO> for DeviceSimd<BE>
     where BE: Backend + Clone,
-          AccVector<i16,{NO*2},BE>: Demote<AccVector<i8,{NO*2},BE>>,
+          AccVector<i32,{NO*2},BE>: Demote<AccVector<i8,{NO*2},BE>>,
           Box<[i8;NO*2]>: From<AccVector<i8,{NO*2},BE>>,
-          for<'a,'b> VectorMut<'a,i16,NO,BE>: AddAssign<Vector<'b,i16,NO,BE>>,
-          for<'a> Vector<'a,i16,{NO*2},BE>: TryFrom<&'a [i16],Error=InstantiationError> +
-                                            Shr<usize,Output=AccVector<i16,{NO*2},BE>>,
+          for<'a,'b> VectorMut<'a,i32,NO,BE>: AddAssign<Vector<'b,i16,NO,BE>>,
+          for<'a> Vector<'a,i32,{NO*2},BE>: TryFrom<&'a Arr<i32,{NO*2}>,Error=InstantiationError> +
+                                            Shr<usize,Output=AccVector<i32,{NO*2},BE>>,
           [(); NO*2]: Sized {
     type ScaledOutput = Arr<i8,{NO*2}>;
 
@@ -412,10 +411,11 @@ impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluationScalin
 }
 impl<BE,const NI: usize,const NO: usize> DeviceDiffFeatureTransform<i8,HalfKPDiff<SignInt<i16>>,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO> for DeviceSimd<BE>
     where BE: Backend,
-          DeviceSimd<BE>: DeviceFeatureTransformEvaluation<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO,Output=Arr<i16,{NO*2}>>,
-          Arr<i16,{NO*2}>: TryFrom<Vec<i16>,Error=TypeConvertError>,
-          for<'a> VectorView<'a,i16,NO>: From<&'a Vector<'a,i16,NO,BE>>,
-          for<'a,'b> VectorMut<'a,i16,NO,BE>: LinearCombination<VectorView<'b,i16,NO>,SignInt<i16>>,
+          DeviceSimd<BE>: DeviceFeatureTransformEvaluation<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO,Output=Arr<i32,{NO*2}>>,
+          Arr<i32,{NO*2}>: TryFrom<Vec<i32>,Error=TypeConvertError>,
+          for<'a> VectorView<'a,i32,NO>: From<&'a Vector<'a,i32,NO,BE>>,
+          for<'a,'b> VectorMut<'a,i32,NO,BE>: TryFrom<&'b mut [i32],Error=InstantiationError>,
+          for<'a,'b> VectorMut<'a,i32,NO,BE>: LinearCombination<VectorView<'b,i16,NO>,SignInt<i16>>,
           [(); NO*2]: Sized {
     fn forward_diff_feature_transform(&self, _: &Arr<i16, NO>, units: &Arr2<i16, NI, NO>, input: &HalfKPDiff<SignInt<i16>>, partial_input: &Self::Output) -> Result<Self::Output, EvaluateError> {
         let mut r = partial_input.to_vec();
@@ -423,6 +423,7 @@ impl<BE,const NI: usize,const NO: usize> DeviceDiffFeatureTransform<i8,HalfKPDif
         let units = Matrix::<i16,NI,NO,BE>::try_from(units.as_raw_slice())?;
 
         let chunks = r.chunks_exact_mut(NO);
+
         for (chunk,indexes) in chunks.zip(input.iter()) {
             let mut lines = Vec::with_capacity(indexes.len());
 
