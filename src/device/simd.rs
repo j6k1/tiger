@@ -26,12 +26,12 @@ impl<BE,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<Arr2<i
 
         for (row, mut qrow) in units.iter().zip(qunits.iter_mut()) {
             for (&w, qw) in row.iter().zip(qrow.iter_mut()) {
-                *qw = (w * SCALE).clamp(-SCALE,SCALE - 1.) as i16;
+                *qw = (w * SCALE).clamp(i16::MIN as f32, i16::MAX as f32) as i16;
             }
         }
 
         let qbias = bias.iter().map(|&b| {
-            (b * SCALE).clamp(i16::MIN as f32 / 2., i16::MAX as f32 / 2.) as i16
+            (b * SCALE).clamp(i16::MIN as f32, i16::MAX as f32) as i16
         }).collect::<Vec<i16>>();
 
         fn insert(acc: &mut [f32;18],max_size:usize,mut current_size:usize,w:f32) -> usize {
