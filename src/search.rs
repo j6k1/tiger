@@ -229,8 +229,8 @@ pub struct GameState<'a> {
     pub prev_kind:KomaKind,
     pub move_history:&'a mut Vec<Option<(u8,u8)>>,
     pub threatmate_cache:&'a mut HashMap<(Teban,u64,u64),(ThreatMateSearchResultRelative,u32)>,
-    pub self_partial_output: &'a Arr<i16,{256*2}>,
-    pub opponent_partial_output: &'a Arr<i16,{256*2}>,
+    pub self_partial_output: &'a Arr<i32,{256*2}>,
+    pub opponent_partial_output: &'a Arr<i32,{256*2}>,
     pub thread_index:usize,
     pub pv:&'a VecDeque<LegalMove>,
     pub zh:ZobristHash<u64>,
@@ -471,7 +471,7 @@ pub struct Root<L,S,M>
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32,1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {
     l:PhantomData<L>,
     s:PhantomData<S>,
@@ -498,7 +498,7 @@ pub trait SendInfo<L,S,M>: Sized
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32,1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {
     fn send_info(&self, env:&mut Environment<L,S>,
                  depth:u32, seldepth:u32, pv:&VecDeque<LegalMove>, score:&Score) -> Result<(),ApplicationError>
@@ -544,7 +544,7 @@ pub trait Search<L,S,M>: SendInfo<L,S,M>
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32,1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {
     fn search<'a,'b>(&self,env:&mut Environment<L,S>, gs:&mut GameState<'a>,
                      event_dispatcher:&mut UserEventDispatcher<'b,Self,ApplicationError,L>,
@@ -555,8 +555,8 @@ pub trait Search<L,S,M>: SendInfo<L,S,M>
                event_dispatcher:&mut UserEventDispatcher<'b,Self,ApplicationError,L>,
                zh: &ZobristHash<u64>,
                history:&mut HashSet<(Teban,u64,u64)>,
-               self_partial_output: &'a Arr<i16,{256*2}>,
-               opponent_partial_output: &'a Arr<i16,{256*2}>,
+               self_partial_output: &'a Arr<i32,{256*2}>,
+               opponent_partial_output: &'a Arr<i32,{256*2}>,
                mut alpha:Score,beta:Score,
                depth:usize,current_depth:usize,
                prev_move:Option<LegalMove>,
@@ -1577,7 +1577,7 @@ pub trait Search<L,S,M>: SendInfo<L,S,M>
                        tt_move:Option<&LegalMove>,
                        pv:Option<&LegalMove>,
                        _: &mut LazyEval,
-                       _: &Arr<i16,{256*2}>,
+                       _: &Arr<i32,{256*2}>,
                        _: &Arc<Evalutor<M>>) -> Result<u32,ApplicationError> {
         if depth <= 1 ||
             Rule::in_check(teban,state) ||
@@ -1850,7 +1850,7 @@ pub trait PartialSearch<L,S,M>: Sized
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32,1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {
     fn search<'a, 'b>(&self, env: &mut Environment<L, S>, gs: &mut GameState<'a>,
                       evalutor: &Arc<Evalutor<M>>,
@@ -1861,7 +1861,7 @@ impl<L,S,M> Root<L,S,M>
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32,1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {
     pub fn new(thread_pool:ThreadPool) -> Root<L,S,M> {
         let(s,r) = mpsc::channel();
@@ -2499,14 +2499,14 @@ impl<L,S,M> SendInfo<L,S,M> for Root<L,S,M>
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32, 1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {}
 pub struct Recursive<L,S,M>
     where L: Logger + Send + 'static,
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32, 1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {
     l:PhantomData<L>,
     s:PhantomData<S>,
@@ -2517,7 +2517,7 @@ impl<L,S,M> Recursive<L,S,M>
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32, 1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {
     pub fn new() -> Recursive<L,S,M> {
         Recursive {
@@ -2704,14 +2704,14 @@ impl<L,S,M> SendInfo<L,S,M> for Recursive<L,S,M>
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32,1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {}
 impl<L,S,M> Search<L,S,M> for Recursive<L,S,M>
     where L: Logger + Send + 'static,
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32,1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {
     fn search<'a, 'b>(&self, env: &mut Environment<L, S>, gs: &mut GameState<'a>,
                       event_dispatcher: &mut UserEventDispatcher<'b, Recursive<L,S,M>, ApplicationError, L>,
@@ -3485,7 +3485,7 @@ impl<L,S,M> Inter<L,S,M>
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32,1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + 'static {
     pub fn new() -> Inter<L,S,M> {
         Inter {
@@ -3519,7 +3519,7 @@ impl<L,S,M> PartialSearch<L,S,M> for Inter<L,S,M>
           S: InfoSender,
           for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32,1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + Send + Sync + 'static {
     fn search<'a,'b>(&self, env: &mut Environment<L, S>, gs: &mut GameState<'a>,
                       evalutor: &Arc<Evalutor<M>>,

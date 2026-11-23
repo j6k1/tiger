@@ -164,7 +164,7 @@ pub struct EvalutorCreator {
 impl EvalutorCreator {
     pub fn create(savedir: impl AsRef<Path> + 'static, nn_path: impl AsRef<Path> + 'static, _:&Config)
         -> Result<Evalutor<impl ForwardAll<Input=HalfKP<FEATURES_NUM>,Output=Arr<f32,1>> +
-                                PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                                PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                                 ContinueForward + OutputTensorScalar<Scalar=f32> + Send + Sync + 'static>, ApplicationError> {
         let device = DeviceCpu::new()?;
         let device_simd = DeviceSimd::new(AutoSelect::new()?)?;
@@ -205,7 +205,7 @@ impl EvalutorCreator {
 pub struct Evalutor<M>
     where for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>,Output=Arr<f32, 1>> +
                      OutputTensorScalar<Scalar=f32> +
-                     PartialForward<PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + Send + Sync + 'static {
     nn:M,
     material_evalutor:crate::evalutor::material::Evalutor
@@ -213,9 +213,9 @@ pub struct Evalutor<M>
 impl<M> Evalutor<M>
     where for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>,Output=Arr<f32,1>> +
                      OutputTensorScalar<Scalar=f32> +
-                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i16,{256*2}>,PartialOutput=Arr<i16,{256*2}>> +
+                     PartialForward<DiffInput=HalfKPDiff<SignInt<i16>>,PartialInput=Arr<i32,{256*2}>,PartialOutput=Arr<i32,{256*2}>> +
                      ContinueForward + Send + Sync + 'static {
-    pub fn prepare_evalute(&self, t:Teban, state:&State, mc:&MochigomaCollections) -> Result<Arr<i16,{256*2}>,ApplicationError> {
+    pub fn prepare_evalute(&self, t:Teban, state:&State, mc:&MochigomaCollections) -> Result<Arr<i32,{256*2}>,ApplicationError> {
         let input = HalfKP::new(InputCreator::make_input(t,state,mc),InputCreator::make_input(t.opposite(),state,mc));
 
         let r = self.nn.partial_forward(input)?;
@@ -225,8 +225,8 @@ impl<M> Evalutor<M>
 
     pub fn prepare_evalute_by_diff<'a>(&self, active_player: Teban, t:Teban,
                                               state:&State, mc:&MochigomaCollections,
-                                              m:LegalMove, partial_input: &Arr<i16,{256*2}>)
-        -> Result<Arr<i16,{256*2}>,ApplicationError> {
+                                              m:LegalMove, partial_input: &Arr<i32,{256*2}>)
+        -> Result<Arr<i32,{256*2}>,ApplicationError> {
         let input = HalfKPDiff::new(
             InputCreator::make_diff_input(active_player, t, state, mc, m)?,
             InputCreator::make_diff_input(active_player, t.opposite(), state, mc, m)?
@@ -236,7 +236,7 @@ impl<M> Evalutor<M>
 
         Ok(r)
     }
-    pub fn evalute(&self, partial_output: &Arr<i16,{256*2}>) -> Result<i32,ApplicationError> {
+    pub fn evalute(&self, partial_output: &Arr<i32,{256*2}>) -> Result<i32,ApplicationError> {
         let r = self.nn.continue_forward(partial_output)?;
 
         Ok(((r[0] - 0.5) * 2230.) as i32)

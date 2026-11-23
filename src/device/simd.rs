@@ -398,7 +398,7 @@ impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluationScalin
           AccVector<i32,{NO*2},BE>: Demote<AccVector<i8,{NO*2},BE>>,
           Box<[i8;NO*2]>: From<AccVector<i8,{NO*2},BE>>,
           for<'a,'b> VectorMut<'a,i32,NO,BE>: AddAssign<Vector<'b,i16,NO,BE>>,
-          for<'a> Vector<'a,i32,{NO*2},BE>: TryFrom<&'a Arr<i32,{NO*2}>,Error=InstantiationError> +
+          for<'a> Vector<'a,i32,{NO*2},BE>: TryFrom<&'a [i32],Error=InstantiationError> +
                                             Shr<usize,Output=AccVector<i32,{NO*2},BE>>,
           [(); NO*2]: Sized {
     type ScaledOutput = Arr<i8,{NO*2}>;
@@ -414,7 +414,6 @@ impl<BE,const NI: usize,const NO: usize> DeviceDiffFeatureTransform<i8,HalfKPDif
           DeviceSimd<BE>: DeviceFeatureTransformEvaluation<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO,Output=Arr<i32,{NO*2}>>,
           Arr<i32,{NO*2}>: TryFrom<Vec<i32>,Error=TypeConvertError>,
           for<'a> VectorView<'a,i32,NO>: From<&'a Vector<'a,i32,NO,BE>>,
-          for<'a,'b> VectorMut<'a,i32,NO,BE>: TryFrom<&'b mut [i32],Error=InstantiationError>,
           for<'a,'b> VectorMut<'a,i32,NO,BE>: LinearCombination<VectorView<'b,i16,NO>,SignInt<i16>>,
           [(); NO*2]: Sized {
     fn forward_diff_feature_transform(&self, _: &Arr<i16, NO>, units: &Arr2<i16, NI, NO>, input: &HalfKPDiff<SignInt<i16>>, partial_input: &Self::Output) -> Result<Self::Output, EvaluateError> {

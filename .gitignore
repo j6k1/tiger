@@ -20,3 +20,4 @@ Cargo.lock
 /logs/
 /temp_nn/
 settings.toml
+opencode.jsonc
