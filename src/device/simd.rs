@@ -4,8 +4,8 @@ use nncombinator::device::{DeviceSimd};
 use nncombinator::error::{EvaluateError, SpecializationError, TypeConvertError};
 use nncombinator::mem::{AsRawSlice};
 use rayon::prelude::{IntoParallelIterator,ParallelIterator};
-use simdoperator::backend::common::{Backend, SignInt};
-use simdoperator::traits::{Demote, LinearCombination};
+use simdoperator::backend::common::{AddOperator, Backend, DemoteOperator, ScalarAddOperator, ShrOperator, SignInt, UnaryInputOperator};
+use simdoperator::traits::{BinaryOperator, BinaryQuery, Demote, LinearCombination, UnaryOperator, UnaryQuery};
 use simdoperator::{AccVector, Matrix, Vector, VectorMut, VectorView};
 use simdoperator::error::InstantiationError;
 use usiagent::shogi::{KomaKind, MochigomaKind, Teban};
@@ -358,7 +358,7 @@ impl<BE,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<Arr2<i
                 raw_next_input_max = ws;
             }
         }
-
+        
         let shift = (raw_next_input_max / i8::MAX as f32).max(1.0).log2().ceil() as usize;
 
         let next_input_max = raw_next_input_max / (1 << shift) as f32;
@@ -406,7 +406,29 @@ impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluationScalin
     fn forward_feature_transform_scaling<'a>(&self, shift: usize, input: &<Self as DeviceFeatureTransformEvaluation<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO>>::Output) -> Result<Self::ScaledOutput, EvaluateError> {
         let input = Vector::try_from(input)?;
 
-        Ok(Arr::try_from(*<Box<[i8;NO*2]>>::from((input >> shift).demotion()))?)
+        if shift > 0 {
+            let operator = UnaryInputOperator::new().compose(|p| {
+                ScalarAddOperator::new(p, 1 << (shift - 1))
+            }).compose(|p| {
+                ShrOperator::new(p, shift)
+            }).compose(|p| {
+                DemoteOperator::new(p)
+            });
+
+            let o = input.unary_query(operator);
+
+            Ok(Box::<[i8]>::from(o).try_into()?)
+        } else {
+            let operator = UnaryInputOperator::new().compose(|p| {
+                ShrOperator::new(p, shift)
+            }).compose(|p| {
+                DemoteOperator::new(p)
+            });
+
+            let o = input.unary_query(operator);
+
+            Ok(Box::<[i8]>::from(o).try_into()?)
+        }
     }
 }
 impl<BE,const NI: usize,const NO: usize> DeviceDiffFeatureTransform<i8,HalfKPDiff<SignInt<i16>>,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO> for DeviceSimd<BE>
