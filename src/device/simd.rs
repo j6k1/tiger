@@ -1,12 +1,14 @@
 use std::ops::{Add, AddAssign, Shr};
+use std::process::Output;
 use nncombinator::arr::{Arr, Arr2};
 use nncombinator::device::{DeviceSimd};
 use nncombinator::error::{EvaluateError, SpecializationError, TypeConvertError};
 use nncombinator::mem::{AsRawSlice};
 use rayon::prelude::{IntoParallelIterator,ParallelIterator};
 use simdoperator::backend::common::{AddOperator, Backend, DemoteOperator, ScalarAddOperator, ShrOperator, SignInt, UnaryInputOperator};
-use simdoperator::traits::{BinaryOperator, BinaryQuery, Demote, LinearCombination, UnaryOperator, UnaryQuery};
+use simdoperator::traits::{BinaryOperator, BinaryQuery, Demote, LinearCombination, SimdBinaryOperator, SimdCombinationQueryVector, SimdUnaryCombinationQueryVector, SimdUnaryOperator, ToSimdBinaryOperator, ToSimdUnaryOperator, UnaryOperator, UnaryQuery};
 use simdoperator::{AccVector, Matrix, Vector, VectorMut, VectorView};
+use simdoperator::backend::avx2::Avx2;
 use simdoperator::error::InstantiationError;
 use usiagent::shogi::{KomaKind, MochigomaKind, Teban};
 use crate::device::{DeviceDiffFeatureTransform, DeviceFeatureTransformEvaluation, DeviceFeatureTransformEvaluationScaling, DeviceQuantizedFeatureTransform};
@@ -395,11 +397,18 @@ impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluation<i8,Ar
 }
 impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluationScaling<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO> for DeviceSimd<BE>
     where BE: Backend + Clone,
-          AccVector<i32,{NO*2},BE>: Demote<AccVector<i8,{NO*2},BE>>,
           Box<[i8;NO*2]>: From<AccVector<i8,{NO*2},BE>>,
           for<'a,'b> VectorMut<'a,i32,NO,BE>: AddAssign<Vector<'b,i16,NO,BE>>,
-          for<'a> Vector<'a,i32,{NO*2},BE>: TryFrom<&'a [i32],Error=InstantiationError> +
-                                            Shr<usize,Output=AccVector<i32,{NO*2},BE>>,
+          for<'a> Vector<'a,i32,{NO*2},BE>: TryFrom<&'a [i32],Error=InstantiationError>,
+          for<'a, 'b> Vector<'a, i32, {NO*2}, BE>: UnaryQuery<i32, i8, Output=AccVector<i8, {NO*2}, BE>>,
+          DemoteOperator<ShrOperator<UnaryInputOperator<i32>, i32>, i8>: UnaryOperator<Input=i32, Output=i8>,
+          DemoteOperator<ShrOperator<UnaryInputOperator<i32>, i32>, i8>: ToSimdUnaryOperator<Avx2>,
+          <DemoteOperator<ShrOperator<UnaryInputOperator<i32>, i32>, i8> as ToSimdUnaryOperator<Avx2>>::NativeOperator: SimdUnaryOperator<Avx2, i32, ScalarOutput=i8>,
+          DemoteOperator<ShrOperator<ScalarAddOperator<UnaryInputOperator<i32>, i32>, i32>, i8>: UnaryOperator<Input=i32, Output=i8>,
+          DemoteOperator<ShrOperator<ScalarAddOperator<UnaryInputOperator<i32>, i32>, i32>, i8>: ToSimdUnaryOperator<Avx2>,
+          <DemoteOperator<ShrOperator<ScalarAddOperator<UnaryInputOperator<i32>, i32>, i32>, i8> as ToSimdUnaryOperator<Avx2>>::NativeOperator: SimdUnaryOperator<Avx2, i32, ScalarOutput=i8>,
+          Avx2: SimdUnaryCombinationQueryVector<<DemoteOperator<ShrOperator<UnaryInputOperator<i32>, i32>, i8> as ToSimdUnaryOperator<Avx2>>::NativeOperator, i32, i8>,
+          Avx2: SimdUnaryCombinationQueryVector<<DemoteOperator<ShrOperator<ScalarAddOperator<UnaryInputOperator<i32>, i32>, i32>, i8> as ToSimdUnaryOperator<Avx2>>::NativeOperator, i32, i8>,
           [(); NO*2]: Sized {
     type ScaledOutput = Arr<i8,{NO*2}>;
 
