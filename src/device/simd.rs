@@ -1,12 +1,11 @@
-use std::ops::{Add, AddAssign, Shr};
-use std::process::Output;
+use std::ops::{AddAssign};
 use nncombinator::arr::{Arr, Arr2};
 use nncombinator::device::{DeviceSimd};
 use nncombinator::error::{EvaluateError, SpecializationError, TypeConvertError};
 use nncombinator::mem::{AsRawSlice};
 use rayon::prelude::{IntoParallelIterator,ParallelIterator};
-use simdoperator::backend::common::{AddOperator, Backend, DemoteOperator, ScalarAddOperator, ShrOperator, SignInt, UnaryInputOperator};
-use simdoperator::traits::{BinaryOperator, BinaryQuery, Demote, LinearCombination, SimdBinaryOperator, SimdCombinationQueryVector, SimdUnaryCombinationQueryVector, SimdUnaryOperator, ToSimdBinaryOperator, ToSimdUnaryOperator, UnaryOperator, UnaryQuery};
+use simdoperator::backend::common::{Backend, DemoteOperator, ShrOperator, SignInt, UnaryInputOperator};
+use simdoperator::traits::{LinearCombination, SimdUnaryCombinationQueryVector, SimdUnaryOperator, ToSimdUnaryOperator, UnaryOperator, UnaryQuery};
 use simdoperator::{AccVector, Matrix, Vector, VectorMut, VectorView};
 use simdoperator::backend::avx2::Avx2;
 use simdoperator::error::InstantiationError;
@@ -404,40 +403,22 @@ impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluationScalin
           DemoteOperator<ShrOperator<UnaryInputOperator<i32>, i32>, i8>: UnaryOperator<Input=i32, Output=i8>,
           DemoteOperator<ShrOperator<UnaryInputOperator<i32>, i32>, i8>: ToSimdUnaryOperator<Avx2>,
           <DemoteOperator<ShrOperator<UnaryInputOperator<i32>, i32>, i8> as ToSimdUnaryOperator<Avx2>>::NativeOperator: SimdUnaryOperator<Avx2, i32, ScalarOutput=i8>,
-          DemoteOperator<ShrOperator<ScalarAddOperator<UnaryInputOperator<i32>, i32>, i32>, i8>: UnaryOperator<Input=i32, Output=i8>,
-          DemoteOperator<ShrOperator<ScalarAddOperator<UnaryInputOperator<i32>, i32>, i32>, i8>: ToSimdUnaryOperator<Avx2>,
-          <DemoteOperator<ShrOperator<ScalarAddOperator<UnaryInputOperator<i32>, i32>, i32>, i8> as ToSimdUnaryOperator<Avx2>>::NativeOperator: SimdUnaryOperator<Avx2, i32, ScalarOutput=i8>,
           Avx2: SimdUnaryCombinationQueryVector<<DemoteOperator<ShrOperator<UnaryInputOperator<i32>, i32>, i8> as ToSimdUnaryOperator<Avx2>>::NativeOperator, i32, i8>,
-          Avx2: SimdUnaryCombinationQueryVector<<DemoteOperator<ShrOperator<ScalarAddOperator<UnaryInputOperator<i32>, i32>, i32>, i8> as ToSimdUnaryOperator<Avx2>>::NativeOperator, i32, i8>,
           [(); NO*2]: Sized {
     type ScaledOutput = Arr<i8,{NO*2}>;
 
     fn forward_feature_transform_scaling<'a>(&self, shift: usize, input: &<Self as DeviceFeatureTransformEvaluation<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO>>::Output) -> Result<Self::ScaledOutput, EvaluateError> {
         let input = Vector::try_from(input)?;
 
-        if shift > 0 {
-            let operator = UnaryInputOperator::new().compose(|p| {
-                ScalarAddOperator::new(p, 1 << (shift - 1))
-            }).compose(|p| {
-                ShrOperator::new(p, shift)
-            }).compose(|p| {
-                DemoteOperator::new(p)
-            });
+        let operator = UnaryInputOperator::new().compose(|p| {
+            ShrOperator::new(p, shift)
+        }).compose(|p| {
+            DemoteOperator::new(p)
+        });
 
-            let o = input.unary_query(operator);
+        let o = input.unary_query(operator);
 
-            Ok(Box::<[i8]>::from(o).try_into()?)
-        } else {
-            let operator = UnaryInputOperator::new().compose(|p| {
-                ShrOperator::new(p, shift)
-            }).compose(|p| {
-                DemoteOperator::new(p)
-            });
-
-            let o = input.unary_query(operator);
-
-            Ok(Box::<[i8]>::from(o).try_into()?)
-        }
+        Ok(Box::<[i8]>::from(o).try_into()?)
     }
 }
 impl<BE,const NI: usize,const NO: usize> DeviceDiffFeatureTransform<i8,HalfKPDiff<SignInt<i16>>,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO> for DeviceSimd<BE>

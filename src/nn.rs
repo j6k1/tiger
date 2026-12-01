@@ -175,15 +175,15 @@ impl EvalutorCreator {
         })?.add_layer(|l| {
             EvaluationActivationLayer::new(l, ReLu::new(&device),&device)
         }).try_add_layer(|l| {
-            QuantizedEvaluationLinearLayerBuilder::<i8,i8,Arr<f32,{256 * 2}>,{256 * 2},32>::new().build(l, &device)
+            QuantizedEvaluationLinearLayerBuilder::<i8,i8,Arr<f32,{256 * 2}>,{256 * 2},32>::new().build(l, &device_simd)
         })?.add_layer(|l| {
             EvaluationActivationLayer::new(l, ReLu::new(&device),&device)
         }).try_add_layer(|l| {
-            QuantizedEvaluationLinearLayerBuilder::<i8,i8,Arr<f32,32>,32,32>::new().build(l, &device)
+            QuantizedEvaluationLinearLayerBuilder::<i8,i8,Arr<f32,32>,32,32>::new().build(l, &device_simd)
         })?.add_layer(|l| {
             EvaluationActivationLayer::new(l, ReLu::new(&device),&device)
         }).try_add_layer(|l| {
-            QuantizedEvaluationLinearLayerBuilder::<i8,i8,Arr<f32,1>,32,1>::new().build(l, &device)
+            QuantizedEvaluationLinearLayerBuilder::<i8,i8,Arr<f32,1>,32,1>::new().build(l, &device_simd)
         })?.try_add_layer(|l| {
             DequantizeLayerBuilder::<f32,Arr<f32,1>>::new().build(l, &device)
        })?.add_layer(|l| {
