@@ -378,4 +378,53 @@ __global__ void feature_transform_quantizing_weights_float(const float * __restr
         }
     }
 }
+
+// ---- quantized feature transform forward ------------------------------------------------------
+// CUDA port of DeviceFeatureTransformEvaluation<i8, Arr2<i16>, Arr<i16>> (src/device/simd.rs).
+// The weights and the bias are int16 and the accumulation is done in exact integer arithmetic,
+// so the result matches the CPU reference bit for bit regardless of evaluation order.
+// Backpropagation stays on the f32 kernels (transform_features_gradient_batch_float), so there
+// are no quantized gradient kernels here.
+
+/// Quantized forward propagation of the feature transformation layer specialized for HalfKP.
+/// One warp computes one output element: it strides over the active feature indexes of the
+/// king square row and reduces the gathered int16 weights into an exact int32 sum, then adds bias.
+__global__ void forward_transform_features_batch_short(const size_t * __restrict__ indexes,
+                                                       const size_t * __restrict__ boundaries,
+                                                       const int16_t * __restrict__ units,
+                                                       const int16_t * __restrict__ bias,
+                                                       int32_t *output,
+                                                       const size_t output_len,
+                                                       const size_t batch_size) {
+    const size_t index = blockIdx.x;
+
+    const size_t batch_index = index / output_len;
+
+    if (batch_index < batch_size) {
+        size_t start_index = boundaries[batch_index];
+        size_t end_index = boundaries[batch_index + 1];
+
+        const size_t out_index = index - batch_index * output_len;
+
+        int32_t acc = 0;
+
+        const size_t tid = threadIdx.x;
+
+        for (size_t i = tid; i < end_index - start_index; i += 32) {
+            acc += (int32_t)units[indexes[start_index + i] * output_len + out_index];
+        }
+
+        acc += __shfl_down_sync(0xffffffff,acc,16);
+        acc += __shfl_down_sync(0xffffffff,acc,8);
+        acc += __shfl_down_sync(0xffffffff,acc,4);
+        acc += __shfl_down_sync(0xffffffff,acc,2);
+        acc += __shfl_down_sync(0xffffffff,acc,1);
+
+        if (tid == 0 && index < batch_size * output_len) {
+            output[index] = acc + (int32_t)bias[out_index];
+        }
+    }
+}
+
+
 }

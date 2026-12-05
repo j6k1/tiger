@@ -30,6 +30,8 @@ use crate::kernel::{TransformFeaturesForward, TransformFeaturesForwardArgs, Tran
 #[cfg(feature = "cuda")]
 use crate::kernel::{FeatureTransformQuantizingWeights, FeatureTransformQuantizingWeightsArgs, FeatureTransformOutputMaxEstimation, FeatureTransformOutputMaxEstimationArgs, FeatureTransformOutputMaxEstimationGroup, FeatureTransformOutputMaxEstimationRange, ReduceMax, ReduceMaxArgs};
 #[cfg(feature = "cuda")]
+use crate::kernel::{QuantizedTransformFeaturesForward, QuantizedTransformFeaturesForwardArgs};
+#[cfg(feature = "cuda")]
 use crate::nn::{BANMEN_SIZE, MOCHIGOMA_END};
 use crate::math::Bits;
 
@@ -645,6 +647,42 @@ impl<A,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<CudaTen
         let scale = simd::SCALE / (1 << shift) as f32;
 
         Ok((1. / scale,shift,scale,next_input_max,quantizing_args.qunits,quantizing_args.qbias))
+    }
+}
+#[cfg(feature = "cuda")]
+impl<A,const NI: usize,const NO:usize> DeviceFeatureTransformEvaluation<i8,CudaTensor2dPtr<i16,A,NI,NO>,CudaTensor1dPtr<i16,A,NO>,NI,NO> for DeviceGpu<A>
+    where A: CudaAllocator + Clone,
+          CudaPtr<size_t,A>: WriteMemory<size_t>,
+          [(); NO*2]: {
+    type Output = CudaTensor1dPtr<i32,A,{NO*2}>;
+    // quantized forward of the feature transformation layer. the accumulation is done in exact
+    // int32 arithmetic like the CPU reference (src/device/simd.rs), so both agree bit for bit.
+    // backpropagation stays on the f32 kernels, so no gradient path is implemented here
+    #[inline]
+    fn forward_feature_transform<'a>(&self,bias:&CudaTensor1dPtr<i16,A,NO>,units:&CudaTensor2dPtr<i16,A,NI,NO>,input:HalfKPView<'a,NI>)
+                                     -> Result<CudaTensor1dPtr<i32,A,{NO*2}>,EvaluateError> {
+        let (indexes,boundaries):(Vec<size_t>,Vec<size_t>) = (&input).into();
+
+        let mut indexes_ptr = CudaPtr::new(indexes.len(),self.get_allocator())?;
+        let mut boundaries_ptr = CudaPtr::new(3,self.get_allocator())?;
+
+        indexes_ptr.memcpy(indexes.as_ptr(),indexes.len())?;
+        boundaries_ptr.memcpy(boundaries.as_ptr(),3)?;
+
+        let output = CudaTensor1dPtr::<i32,A,{NO*2}>::new(self.get_allocator())?;
+
+        let mut args = QuantizedTransformFeaturesForwardArgs::new(
+            indexes_ptr,
+            boundaries_ptr,
+            CudaConstPtr::new(units),
+            CudaConstPtr::new(bias),
+            output);
+
+        let mut kernel = QuantizedTransformFeaturesForward::<A,NI,NO>::new();
+
+        kernel.launch(&mut args)?;
+
+        Ok(args.output)
     }
 }
 impl<const NI: usize,const NO: usize> DeviceDiffFeatureTransform<f32,HalfKPDiff<SignFloat<f32>>,Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO> for DeviceCpu

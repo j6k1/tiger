@@ -42,6 +42,9 @@ extern "C" {
                                           no: size_t,
                                           chunk_stride: size_t);
     fn reduce_max_float(input: *const f32,len: size_t,output: *mut f32);
+    fn forward_transform_features_batch_short(indexes: *const size_t, boundaries: *const size_t,
+                                             units: *const i16, bias: *const i16, output: *mut i32,
+                                             output_len: size_t, batch_size: size_t);
 }
 /// A contiguous [start, start + len) range of feature rows inside one king square chunk of the HalfKP layout.
 #[repr(C)]
@@ -307,6 +310,194 @@ impl<'a,A> Kernel for ReduceMax<'a,A>
         KernelLaunchConfig {
             grid_dim: dim3 { x: 1, y: 1, z: 1 },
             block_dim: dim3 { x: ((args.len + 31) / 32 * 32).min(1024) as c_uint, y: 1, z: 1},
+            shared_memory_size: 0
+        }
+    }
+}
+/// Defines the list that is passed to the cuda kernel function as arguments for the quantized
+/// computation of Forward propagation of linear layers specialized for processing HalfKP.
+pub struct QuantizedTransformFeaturesForwardArgs<'a,A,const NI:usize,const NO:usize>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    indexes: CudaPtr<size_t,A>,
+    boundaries: CudaPtr<size_t,A>,
+    units: CudaConstPtr<'a,CudaTensor2dPtr<i16,A,NI,NO>>,
+    bias: CudaConstPtr<'a,CudaTensor1dPtr<i16,A,NO>>,
+    pub output: CudaTensor1dPtr<i32,A,{NO*2}>,
+    output_len: usize,
+    batch_size: usize
+}
+/// Create an instance of an object representing the argument list during
+/// the quantized forward propagation calculation of the linear layer specialized for processing HalfKP.
+impl<'a,A,const NI:usize,const NO:usize> QuantizedTransformFeaturesForwardArgs<'a,A,NI,NO>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    /// Create a QuantizedTransformFeaturesForwardArgs instance
+    /// # Arguments
+    /// * `indexes` - Indexes at which the input resides
+    /// * `boundaries` - Index Boundaries
+    /// * `units` - quantized weight on device memory
+    /// * `bias` - quantized bias on device memory
+    /// * `output` - int32 accumulation result (one NO-length row per king square)
+    pub fn new(indexes:CudaPtr<size_t,A>,
+               boundaries:CudaPtr<size_t,A>,
+               units: CudaConstPtr<'a,CudaTensor2dPtr<i16,A,NI,NO>>,
+               bias: CudaConstPtr<'a,CudaTensor1dPtr<i16,A,NO>>,
+               output:CudaTensor1dPtr<i32,A,{NO*2}>) -> QuantizedTransformFeaturesForwardArgs<'a,A,NI,NO> {
+        QuantizedTransformFeaturesForwardArgs {
+            indexes: indexes,
+            boundaries: boundaries,
+            units: units,
+            bias: bias,
+            output: output,
+            output_len: NO,
+            batch_size: 2
+        }
+    }
+}
+impl<'a,A,const NI:usize,const NO:usize> KernelArgs for QuantizedTransformFeaturesForwardArgs<'a,A,NI,NO>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    fn as_vec(&mut self) -> Vec<&mut dyn AsKernelPtr> {
+        vec![
+            &mut self.indexes,
+            &mut self.boundaries,
+            &mut self.units,
+            &mut self.bias,
+            &mut self.output,
+            &mut self.output_len,
+            &mut self.batch_size
+        ]
+    }
+}
+/// Implementation of the quantized forward propagation calculations for linear layers
+pub struct QuantizedTransformFeaturesForward<'a,A,const NI:usize,const NO:usize>
+    where A: CudaAllocator + 'static, [(); NO*2]: {
+    a:PhantomData<A>,
+    ni:PhantomData<[();NI]>,
+    no:PhantomData<[();NO]>,
+    l:PhantomData<&'a ()>
+}
+impl<'a,A,const NI:usize,const NO:usize> QuantizedTransformFeaturesForward<'a,A,NI,NO>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    /// Create a QuantizedTransformFeaturesForward instance
+    pub fn new() -> QuantizedTransformFeaturesForward<'a,A,NI,NO> {
+        QuantizedTransformFeaturesForward {
+            a: PhantomData::<A>,
+            ni:PhantomData::<[();NI]>,
+            no:PhantomData::<[();NO]>,
+            l:PhantomData::<&'a ()>
+        }
+    }
+}
+impl<'a,A,const NI:usize,const NO:usize> Kernel for QuantizedTransformFeaturesForward<'a,A,NI,NO>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    const FUNC_PTR: *const c_void = forward_transform_features_batch_short as *const c_void;
+    type Args = QuantizedTransformFeaturesForwardArgs<'a,A,NI,NO>;
+
+    fn launch_config(&self,args:&Self::Args) -> KernelLaunchConfig {
+        // one warp per output element of both king square rows. note that the f32 wrapper
+        // (TransformFeaturesForward) launches only output_len blocks and leaves the second row
+        // unwritten, so here the grid covers batch_size * output_len elements
+        KernelLaunchConfig {
+            grid_dim: dim3 { x: (args.output_len * args.batch_size) as c_uint, y: 1, z: 1 },
+            block_dim: dim3 { x: 32, y: 1, z: 1},
+            shared_memory_size: 0
+        }
+    }
+}
+/// Defines the list that is passed to the cuda kernel function as arguments for the quantized
+/// computation of Forward propagation of linear layers specialized for processing HalfKP.
+pub struct QuantizedTransformFeaturesForwardBatchArgs<'a,A,const NI:usize,const NO:usize>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    indexes: CudaPtr<size_t,A>,
+    boundaries: CudaPtr<size_t,A>,
+    units: CudaConstPtr<'a,CudaTensor2dPtr<i16,A,NI,NO>>,
+    bias: CudaConstPtr<'a,CudaTensor1dPtr<i16,A,NO>>,
+    pub output: CudaVec<i32,CudaTensor1dPtr<i32,A,{NO*2}>,A>,
+    output_len: usize,
+    batch_size: usize
+}
+/// Create an instance of an object representing the argument list during
+/// the quantized forward propagation calculation of the linear layer specialized for processing HalfKP.
+impl<'a,A,const NI:usize,const NO:usize> QuantizedTransformFeaturesForwardBatchArgs<'a,A,NI,NO>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    /// Create a QuantizedTransformFeaturesForwardBatchArgs instance
+    /// # Arguments
+    /// * `indexes` - Indexes at which the input resides
+    /// * `boundaries` - Index Boundaries
+    /// * `units` - quantized weight on device memory
+    /// * `bias` - quantized bias on device memory
+    /// * `output` - int32 accumulation result (one NO*2-length row per sample)
+    /// * `batch_size` - batch_count
+    pub fn new(indexes:CudaPtr<size_t,A>,
+               boundaries:CudaPtr<size_t,A>,
+               units: CudaConstPtr<'a,CudaTensor2dPtr<i16,A,NI,NO>>,
+               bias: CudaConstPtr<'a,CudaTensor1dPtr<i16,A,NO>>,
+               output:CudaVec<i32,CudaTensor1dPtr<i32,A,{NO*2}>,A>,
+               batch_size: usize) -> QuantizedTransformFeaturesForwardBatchArgs<'a,A,NI,NO> {
+        QuantizedTransformFeaturesForwardBatchArgs {
+            indexes: indexes,
+            boundaries: boundaries,
+            units: units,
+            bias: bias,
+            output: output,
+            output_len: NO,
+            batch_size: batch_size * 2
+        }
+    }
+}
+impl<'a,A,const NI:usize,const NO:usize> KernelArgs for QuantizedTransformFeaturesForwardBatchArgs<'a,A,NI,NO>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    fn as_vec(&mut self) -> Vec<&mut dyn AsKernelPtr> {
+        vec![
+            &mut self.indexes,
+            &mut self.boundaries,
+            &mut self.units,
+            &mut self.bias,
+            &mut self.output,
+            &mut self.output_len,
+            &mut self.batch_size
+        ]
+    }
+}
+/// Implementation of the quantized forward propagation calculations for linear layers
+pub struct QuantizedTransformFeaturesForwardBatch<'a,A,const NI:usize,const NO:usize>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    a:PhantomData<A>,
+    ni:PhantomData<[();NI]>,
+    no:PhantomData<[();NO]>,
+    l:PhantomData<&'a ()>
+}
+impl<'a,A,const NI:usize,const NO:usize> QuantizedTransformFeaturesForwardBatch<'a,A,NI,NO>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    /// Create a QuantizedTransformFeaturesForwardBatch instance
+    pub fn new() -> QuantizedTransformFeaturesForwardBatch<'a,A,NI,NO> {
+        QuantizedTransformFeaturesForwardBatch {
+            a: PhantomData::<A>,
+            ni:PhantomData::<[();NI]>,
+            no:PhantomData::<[();NO]>,
+            l:PhantomData::<&'a ()>
+        }
+    }
+}
+impl<'a,A,const NI:usize,const NO:usize> Kernel for QuantizedTransformFeaturesForwardBatch<'a,A,NI,NO>
+    where A: CudaAllocator + 'static,
+          [(); NO*2]: {
+    const FUNC_PTR: *const c_void = forward_transform_features_batch_short as *const c_void;
+    type Args = QuantizedTransformFeaturesForwardBatchArgs<'a,A,NI,NO>;
+
+    fn launch_config(&self,args:&Self::Args) -> KernelLaunchConfig {
+        KernelLaunchConfig {
+            grid_dim: dim3 { x: (args.output_len * args.batch_size) as c_uint, y: 1, z: 1 },
+            block_dim: dim3 { x: 32, y: 1, z: 1},
             shared_memory_size: 0
         }
     }
