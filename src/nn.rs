@@ -74,7 +74,7 @@ use crate::layer::diff_feature_transform::DiffFeatureTransformLayerBuilder;
 #[cfg(feature = "cuda")]
 use crate::layer::feature_transform::FeatureTransformLayerBuilder;
 
-const BANMEN_SIZE:usize = 81;
+pub const BANMEN_SIZE:usize = 81;
 
 const FU_INDEX:usize = 0;
 const KYOU_INDEX:usize = FU_INDEX + BANMEN_SIZE;

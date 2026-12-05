@@ -27,6 +27,10 @@ use nncombinator::cuda::{CudaConstPtr, CudaTensor1dPtr, CudaTensor2dPtr, CudaVec
 use nncombinator::cuda::allocator::CudaAllocator;
 #[cfg(feature = "cuda")]
 use crate::kernel::{TransformFeaturesForward, TransformFeaturesForwardArgs, TransformFeaturesForwardBatch, TransformFeaturesForwardBatchArgs, TransformFeaturesGradient, TransformFeaturesGradientArgs, TransformFeaturesGradientBatch, TransformFeaturesGradientBatchArgs, TransformFeaturesInputToBits, TransformFeaturesInputToBitsArgs};
+#[cfg(feature = "cuda")]
+use crate::kernel::{FeatureTransformQuantizingWeights, FeatureTransformQuantizingWeightsArgs, FeatureTransformOutputMaxEstimation, FeatureTransformOutputMaxEstimationArgs, FeatureTransformOutputMaxEstimationGroup, FeatureTransformOutputMaxEstimationRange, ReduceMax, ReduceMaxArgs};
+#[cfg(feature = "cuda")]
+use crate::nn::{BANMEN_SIZE, MOCHIGOMA_END};
 use crate::math::Bits;
 
 pub trait DeviceFeatureTransform<U,T,B,const NI: usize,const NO: usize>: DeviceFeatureTransformEvaluation<U,T,B,NI,NO>
@@ -490,6 +494,157 @@ impl<A,const NI: usize,const NO:usize> DeviceFeatureTransform<f32,CudaTensor2dPt
         kernel.launch(&mut args)?;
 
         Ok(args.output)
+    }
+}
+/// The shared memory budget of the estimation kernel: the sum of top_k over all groups must not exceed this.
+/// It mirrors `FT_ESTIMATION_MAX_TOP_K_TOTAL` in src/kernel.cu, so both values have to be kept in sync.
+#[cfg(feature = "cuda")]
+const FT_ESTIMATION_MAX_TOP_K_TOTAL: usize = 40;
+/// Build the exclusive group table of the HalfKP top-k bound used to estimate raw_next_input_max.
+/// The ranges and k limits mirror the quantization loops in src/device/simd.rs verbatim:
+/// promoted pieces share the Kin rows, and every board range spans one piece kind over all 81 squares.
+#[cfg(feature = "cuda")]
+fn feature_transform_output_max_estimation_groups() -> [FeatureTransformOutputMaxEstimationGroup; 7] {
+    use crate::nn::{InputCreator, OPPONENT_INDEX_MAP, PIECE_END, SELF_INDEX_MAP};
+    use usiagent::shogi::{KomaKind, MochigomaKind, Teban};
+
+    let banmen = |teban:Teban,koma:KomaKind| FeatureTransformOutputMaxEstimationRange {
+        start: InputCreator::input_index_of_banmen(teban,koma,0,0).unwrap() as u32,
+        len: BANMEN_SIZE as u32
+    };
+
+    let mochigoma = |map:&[usize;7],kind:MochigomaKind,len:u32| FeatureTransformOutputMaxEstimationRange {
+        start: (PIECE_END + map[kind as usize]) as u32,
+        len: len
+    };
+
+    let group = |ranges:&[FeatureTransformOutputMaxEstimationRange],top_k:u32| {
+        assert!(ranges.len() <= 6,"an estimation group holds at most 6 ranges, got {}",ranges.len());
+
+        let mut g = FeatureTransformOutputMaxEstimationGroup::default();
+
+        g.num_ranges = ranges.len() as u32;
+        g.top_k = top_k;
+
+        for (r,dst) in ranges.iter().zip(g.ranges.iter_mut()) {
+            *dst = *r;
+        }
+
+        g
+    };
+
+    let groups = [
+        group(&[banmen(Teban::Sente,KomaKind::SFu),banmen(Teban::Sente,KomaKind::SKin),
+                banmen(Teban::Gote,KomaKind::GFu),banmen(Teban::Gote,KomaKind::GKin),
+                mochigoma(&SELF_INDEX_MAP,MochigomaKind::Fu,18),mochigoma(&OPPONENT_INDEX_MAP,MochigomaKind::Fu,18)],18),
+
+        group(&[banmen(Teban::Sente,KomaKind::SKyou),banmen(Teban::Sente,KomaKind::SKin),
+                banmen(Teban::Gote,KomaKind::GKyou),banmen(Teban::Gote,KomaKind::GKin),
+                mochigoma(&SELF_INDEX_MAP,MochigomaKind::Kyou,4),mochigoma(&OPPONENT_INDEX_MAP,MochigomaKind::Kyou,4)],4),
+
+        group(&[banmen(Teban::Sente,KomaKind::SKei),banmen(Teban::Sente,KomaKind::SKin),
+                banmen(Teban::Gote,KomaKind::GKei),banmen(Teban::Gote,KomaKind::GKin),
+                mochigoma(&SELF_INDEX_MAP,MochigomaKind::Kei,4),mochigoma(&OPPONENT_INDEX_MAP,MochigomaKind::Kei,4)],4),
+
+        group(&[banmen(Teban::Sente,KomaKind::SGin),banmen(Teban::Sente,KomaKind::SKin),
+                banmen(Teban::Gote,KomaKind::GGin),banmen(Teban::Gote,KomaKind::GKin),
+                mochigoma(&SELF_INDEX_MAP,MochigomaKind::Gin,4),mochigoma(&OPPONENT_INDEX_MAP,MochigomaKind::Gin,4)],4),
+
+        group(&[banmen(Teban::Sente,KomaKind::SKin),banmen(Teban::Gote,KomaKind::GKin),
+                mochigoma(&SELF_INDEX_MAP,MochigomaKind::Kin,4),mochigoma(&OPPONENT_INDEX_MAP,MochigomaKind::Kin,4)],4),
+
+        group(&[banmen(Teban::Sente,KomaKind::SKaku),banmen(Teban::Sente,KomaKind::SKakuN),
+                banmen(Teban::Gote,KomaKind::GKaku),banmen(Teban::Gote,KomaKind::GKakuN),
+                mochigoma(&SELF_INDEX_MAP,MochigomaKind::Kaku,2),mochigoma(&OPPONENT_INDEX_MAP,MochigomaKind::Kaku,2)],2),
+
+        group(&[banmen(Teban::Sente,KomaKind::SHisha),banmen(Teban::Sente,KomaKind::SHishaN),
+                banmen(Teban::Gote,KomaKind::GHisha),banmen(Teban::Gote,KomaKind::GHishaN),
+                mochigoma(&SELF_INDEX_MAP,MochigomaKind::Hisha,2),mochigoma(&OPPONENT_INDEX_MAP,MochigomaKind::Hisha,2)],2)
+    ];
+
+    // the estimation kernel keeps every group's top-k list in one shared memory buffer sized
+    // FT_ESTIMATION_MAX_TOP_K_TOTAL slots, so the sum of all k limits has to fit into it
+    assert!(groups.iter().map(|g| g.top_k as usize).sum::<usize>() <= FT_ESTIMATION_MAX_TOP_K_TOTAL,
+            "the sum of the top-k limits must not exceed {} shared memory slots",FT_ESTIMATION_MAX_TOP_K_TOTAL);
+
+    groups
+}
+#[cfg(feature = "cuda")]
+impl<A,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<CudaTensor2dPtr<i16,A,NI,NO>,CudaTensor1dPtr<i16,A,NO>,NI,NO> for DeviceGpu<A>
+    where A: CudaAllocator + Clone,
+          CudaPtr<f32,A>: ReadMemory<f32> + WriteMemory<f32>,
+          CudaPtr<FeatureTransformOutputMaxEstimationGroup,A>: WriteMemory<FeatureTransformOutputMaxEstimationGroup>,
+          for<'a> FeatureTransformQuantizingWeights::<'a,A,NI,NO>: Kernel<Args=FeatureTransformQuantizingWeightsArgs<'a,A,NI,NO>>,
+          for<'a> FeatureTransformOutputMaxEstimation::<'a,A,NI,NO>: Kernel<Args=FeatureTransformOutputMaxEstimationArgs<'a,A,NI,NO>>,
+          for<'a> ReduceMax::<'a,A>: Kernel<Args=ReduceMaxArgs<'a,A>>,
+          [(); NO*2]: {
+    type RealOutput = Arr<f32,{NO*2}>;
+
+    fn quantization(&self, units: &Arr2<f32, NI, NO>, bias: &Arr<f32, NO>)
+        -> Result<(f32,usize,f32,f32,CudaTensor2dPtr<i16,A,NI,NO>,CudaTensor1dPtr<i16,A,NO>),SpecializationError> {
+        // upload the f32 weights and quantize them into i16 on device memory
+        let mut d_units = CudaTensor2dPtr::<f32,A,NI,NO>::new(self.get_allocator())?;
+
+        d_units.memcpy(units.as_raw_slice().as_ptr(),NI * NO)?;
+
+        let mut d_bias = CudaTensor1dPtr::<f32,A,NO>::new(self.get_allocator())?;
+
+        d_bias.memcpy(bias.as_raw_slice().as_ptr(),NO)?;
+
+        let mut quantizing_args = FeatureTransformQuantizingWeightsArgs::new(&d_units,&d_bias,
+                                                                             CudaTensor2dPtr::<i16,A,NI,NO>::new(self.get_allocator())?,
+                                                                             CudaTensor1dPtr::<i16,A,NO>::new(self.get_allocator())?,
+                                                                             simd::SCALE);
+
+        {
+            let mut kernel = FeatureTransformQuantizingWeights::<A,NI,NO>::new();
+
+            kernel.launch(&mut quantizing_args)?;
+        }
+
+        assert_eq!(NO % 32,0,"the output size must be a multiple of the warp size to estimate the maximum output with one warp per column set");
+
+        let groups = feature_transform_output_max_estimation_groups();
+
+        let mut d_groups = CudaPtr::<FeatureTransformOutputMaxEstimationGroup,A>::new(groups.len(),self.get_allocator())?;
+
+        d_groups.memcpy(groups.as_ptr(),groups.len())?;
+
+        // one entry per block of FeatureTransformOutputMaxEstimation, small enough for the single block ReduceMax kernel
+        let stats_len = NO / 32 * BANMEN_SIZE;
+
+        let block_stats = CudaPtr::<f32,A>::new(stats_len,self.get_allocator())?;
+
+        let mut estimation_args = FeatureTransformOutputMaxEstimationArgs::new(&quantizing_args.qunits,&quantizing_args.qbias,
+                                                                               &d_groups,block_stats,groups.len(),NO,MOCHIGOMA_END,BANMEN_SIZE);
+
+        {
+            let mut kernel = FeatureTransformOutputMaxEstimation::<A,NI,NO>::new();
+
+            kernel.launch(&mut estimation_args)?;
+        }
+
+        let stats = CudaPtr::<f32,A>::new(1,self.get_allocator())?;
+
+        let mut reduce_args = ReduceMaxArgs::new(&estimation_args.block_stats,stats,stats_len);
+
+        {
+            let mut kernel = ReduceMax::new();
+
+            kernel.launch(&mut reduce_args)?;
+        }
+
+        // the CPU reference starts from 0.0, so a degenerate all-negative estimation clamps to 0 just like there
+        let raw_next_input_max = reduce_args.output.read_to_vec()?[0].max(0.);
+
+        drop(reduce_args);
+        drop(estimation_args);
+
+        let shift = (raw_next_input_max / i8::MAX as f32).max(1.0).log2().ceil() as usize;
+        let next_input_max = raw_next_input_max / (1 << shift) as f32;
+        let scale = simd::SCALE / (1 << shift) as f32;
+
+        Ok((1. / scale,shift,scale,next_input_max,quantizing_args.qunits,quantizing_args.qbias))
     }
 }
 impl<const NI: usize,const NO: usize> DeviceDiffFeatureTransform<f32,HalfKPDiff<SignFloat<f32>>,Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO> for DeviceCpu

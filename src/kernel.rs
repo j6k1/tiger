@@ -27,6 +27,289 @@ extern "C" {
                                 output: *mut f32,
                                 input_len: size_t,
                                 batch_size: size_t);
+    fn feature_transform_quantizing_weights_float(units: *const f32,
+                                                  bias: *const f32,
+                                                  qunits: *mut i16,
+                                                  qbias: *mut i16,
+                                                  units_len: size_t,
+                                                  bias_len: size_t,
+                                                  scale: f32);
+    fn feature_transform_max_output_float(qunits: *const i16,
+                                          qbias: *const i16,
+                                          groups: *const FeatureTransformOutputMaxEstimationGroup,
+                                          block_stats: *mut f32,
+                                          num_groups: size_t,
+                                          no: size_t,
+                                          chunk_stride: size_t);
+    fn reduce_max_float(input: *const f32,len: size_t,output: *mut f32);
+}
+/// A contiguous [start, start + len) range of feature rows inside one king square chunk of the HalfKP layout.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FeatureTransformOutputMaxEstimationRange {
+    pub start:u32,
+    pub len:u32
+}
+/// One exclusive HalfKP group used to estimate the maximum output of the feature transformation layer.
+/// The layout must match `ft_estimation_group` in src/kernel.cu.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FeatureTransformOutputMaxEstimationGroup {
+    pub ranges:[FeatureTransformOutputMaxEstimationRange; 6],
+    pub num_ranges:u32,
+    pub top_k:u32
+}
+/// Defines the list that is passed to the cuda kernel function as arguments for quantizing
+/// the weights and bias of the feature transformation layer from f32 to i16.
+pub struct FeatureTransformQuantizingWeightsArgs<'a,A,const NI:usize,const NO:usize>
+    where A: CudaAllocator + 'static {
+    units: CudaConstPtr<'a,CudaTensor2dPtr<f32,A,NI,NO>>,
+    bias: CudaConstPtr<'a,CudaTensor1dPtr<f32,A,NO>>,
+    pub qunits: CudaTensor2dPtr<i16,A,NI,NO>,
+    pub qbias: CudaTensor1dPtr<i16,A,NO>,
+    units_len: usize,
+    bias_len: usize,
+    scale: f32
+}
+/// Create an instance of an object representing the argument list for quantizing the weights and bias
+/// of the feature transformation layer from f32 to i16.
+impl<'a,A,const NI:usize,const NO:usize> FeatureTransformQuantizingWeightsArgs<'a,A,NI,NO>
+    where A: CudaAllocator + 'static {
+    /// Create a FeatureTransformQuantizingWeightsArgs instance
+    /// # Arguments
+    /// * `units` - f32 weight on device memory
+    /// * `bias` - f32 bias on device memory
+    /// * `qunits` - quantized i16 weight (output)
+    /// * `qbias` - quantized i16 bias (output)
+    /// * `scale` - quantization scale applied to every weight and bias
+    pub fn new(units:&'a CudaTensor2dPtr<f32,A,NI,NO>,
+               bias:&'a CudaTensor1dPtr<f32,A,NO>,
+               qunits:CudaTensor2dPtr<i16,A,NI,NO>,
+               qbias:CudaTensor1dPtr<i16,A,NO>,
+               scale:f32) -> FeatureTransformQuantizingWeightsArgs<'a,A,NI,NO> {
+        FeatureTransformQuantizingWeightsArgs {
+            units: CudaConstPtr::new(units),
+            bias: CudaConstPtr::new(bias),
+            qunits: qunits,
+            qbias: qbias,
+            units_len: NI * NO,
+            bias_len: NO,
+            scale: scale
+        }
+    }
+}
+impl<'a,A,const NI:usize,const NO:usize> KernelArgs for FeatureTransformQuantizingWeightsArgs<'a,A,NI,NO>
+    where A: CudaAllocator + 'static {
+    fn as_vec(&mut self) -> Vec<&mut dyn AsKernelPtr> {
+        vec![
+            &mut self.units,
+            &mut self.bias,
+            &mut self.qunits,
+            &mut self.qbias,
+            &mut self.units_len,
+            &mut self.bias_len,
+            &mut self.scale
+        ]
+    }
+}
+/// Implementation of the f32 -> i16 weight quantization of the feature transformation layer
+pub struct FeatureTransformQuantizingWeights<'a,A,const NI:usize,const NO:usize>
+    where A: CudaAllocator + 'static {
+    a:PhantomData<A>,
+    ni:PhantomData<[();NI]>,
+    no:PhantomData<[();NO]>,
+    l:PhantomData<&'a ()>
+}
+impl<'a,A,const NI:usize,const NO:usize> FeatureTransformQuantizingWeights<'a,A,NI,NO>
+    where A: CudaAllocator + 'static {
+    /// Create a FeatureTransformQuantizingWeights instance
+    pub fn new() -> FeatureTransformQuantizingWeights<'a,A,NI,NO> {
+        FeatureTransformQuantizingWeights {
+            a: PhantomData::<A>,
+            ni:PhantomData::<[();NI]>,
+            no:PhantomData::<[();NO]>,
+            l:PhantomData::<&'a ()>
+        }
+    }
+}
+impl<'a,A,const NI:usize,const NO:usize> Kernel for FeatureTransformQuantizingWeights<'a,A,NI,NO>
+    where A: CudaAllocator + 'static {
+    const FUNC_PTR: *const c_void = feature_transform_quantizing_weights_float as *const c_void;
+    type Args = FeatureTransformQuantizingWeightsArgs<'a,A,NI,NO>;
+
+    fn launch_config(&self,args:&Self::Args) -> KernelLaunchConfig {
+        let total = args.units_len + args.bias_len;
+
+        KernelLaunchConfig {
+            grid_dim: dim3 { x: (total as c_uint + 255) / 256, y: 1, z: 1 },
+            block_dim: dim3 { x: 256, y: 1, z: 1},
+            shared_memory_size: 0
+        }
+    }
+}
+/// Defines the list that is passed to the cuda kernel function as arguments for estimating
+/// raw_next_input_max (the maximum output of the feature transformation layer) with the
+/// HalfKP exclusive-group top-k bound.
+pub struct FeatureTransformOutputMaxEstimationArgs<'a,A,const NI:usize,const NO:usize>
+    where A: CudaAllocator + 'static {
+    qunits: CudaConstPtr<'a,CudaTensor2dPtr<i16,A,NI,NO>>,
+    qbias: CudaConstPtr<'a,CudaTensor1dPtr<i16,A,NO>>,
+    groups: CudaConstPtr<'a,CudaPtr<FeatureTransformOutputMaxEstimationGroup,A>>,
+    pub block_stats: CudaPtr<f32,A>,
+    num_groups: usize,
+    no: usize,
+    chunk_stride: usize,
+    // used only by the launch config (grid.y), not passed to the kernel itself
+    king_squares: usize
+}
+/// Create an instance of an object representing the argument list for estimating
+/// raw_next_input_max with the HalfKP exclusive-group top-k bound.
+impl<'a,A,const NI:usize,const NO:usize> FeatureTransformOutputMaxEstimationArgs<'a,A,NI,NO>
+    where A: CudaAllocator + 'static {
+    /// Create a FeatureTransformOutputMaxEstimationArgs instance
+    /// # Arguments
+    /// * `qunits` - quantized i16 weight
+    /// * `qbias` - quantized i16 bias
+    /// * `groups` - exclusive group table (see feature_transform_output_max_estimation_groups)
+    /// * `block_stats` - per block maximum (output, size = (NO / 32) * king_squares)
+    /// * `num_groups` - number of entries of groups
+    /// * `no` - number of output units (row stride of qunits)
+    /// * `chunk_stride` - number of feature rows belonging to one king square (MOCHIGOMA_END)
+    /// * `king_squares` - number of king squares (BANMEN_SIZE)
+    pub fn new(qunits:&'a CudaTensor2dPtr<i16,A,NI,NO>,
+               qbias:&'a CudaTensor1dPtr<i16,A,NO>,
+               groups:&'a CudaPtr<FeatureTransformOutputMaxEstimationGroup,A>,
+               block_stats:CudaPtr<f32,A>,
+               num_groups:usize,
+               no:usize,
+               chunk_stride:usize,
+               king_squares:usize) -> FeatureTransformOutputMaxEstimationArgs<'a,A,NI,NO> {
+        FeatureTransformOutputMaxEstimationArgs {
+            qunits: CudaConstPtr::new(qunits),
+            qbias: CudaConstPtr::new(qbias),
+            groups: CudaConstPtr::new(groups),
+            block_stats: block_stats,
+            num_groups: num_groups,
+            no: no,
+            chunk_stride: chunk_stride,
+            king_squares: king_squares
+        }
+    }
+}
+impl<'a,A,const NI:usize,const NO:usize> KernelArgs for FeatureTransformOutputMaxEstimationArgs<'a,A,NI,NO>
+    where A: CudaAllocator + 'static {
+    fn as_vec(&mut self) -> Vec<&mut dyn AsKernelPtr> {
+        vec![
+            &mut self.qunits,
+            &mut self.qbias,
+            &mut self.groups,
+            &mut self.block_stats,
+            &mut self.num_groups,
+            &mut self.no,
+            &mut self.chunk_stride
+        ]
+    }
+}
+/// Implementation of the raw_next_input_max estimation of the feature transformation layer
+pub struct FeatureTransformOutputMaxEstimation<'a,A,const NI:usize,const NO:usize>
+    where A: CudaAllocator + 'static {
+    a:PhantomData<A>,
+    ni:PhantomData<[();NI]>,
+    no:PhantomData<[();NO]>,
+    l:PhantomData<&'a ()>
+}
+impl<'a,A,const NI:usize,const NO:usize> FeatureTransformOutputMaxEstimation<'a,A,NI,NO>
+    where A: CudaAllocator + 'static {
+    /// Create a FeatureTransformOutputMaxEstimation instance
+    pub fn new() -> FeatureTransformOutputMaxEstimation<'a,A,NI,NO> {
+        FeatureTransformOutputMaxEstimation {
+            a: PhantomData::<A>,
+            ni:PhantomData::<[();NI]>,
+            no:PhantomData::<[();NO]>,
+            l:PhantomData::<&'a ()>
+        }
+    }
+}
+impl<'a,A,const NI:usize,const NO:usize> Kernel for FeatureTransformOutputMaxEstimation<'a,A,NI,NO>
+    where A: CudaAllocator + 'static {
+    const FUNC_PTR: *const c_void = feature_transform_max_output_float as *const c_void;
+    type Args = FeatureTransformOutputMaxEstimationArgs<'a,A,NI,NO>;
+
+    fn launch_config(&self,args:&Self::Args) -> KernelLaunchConfig {
+        // one warp (32 threads) per 32 consecutive output columns and per king square.
+        // blockDim.x must stay equal to FT_ESTIMATION_LANES(=32) in src/kernel.cu
+        KernelLaunchConfig {
+            grid_dim: dim3 { x: ((args.no + 31) / 32) as c_uint, y: args.king_squares as c_uint, z: 1 },
+            block_dim: dim3 { x: 32, y: 1, z: 1},
+            shared_memory_size: 0
+        }
+    }
+}
+/// Define the list passed to the CUDA kernel function as an argument for reducing a float array into its maximum value.
+pub struct ReduceMaxArgs<'a,A>
+    where A: CudaAllocator + 'static {
+    input: CudaConstPtr<'a,CudaPtr<f32,A>>,
+    pub output: CudaPtr<f32,A>,
+    len: usize
+}
+/// Create an instance of an object representing the argument list for reducing a float array into its maximum value.
+impl<'a,A> ReduceMaxArgs<'a,A>
+    where A: CudaAllocator + 'static {
+    /// Create a ReduceMaxArgs instance
+    /// # Arguments
+    /// * `input` - input values on device memory
+    /// * `output` - reduced maximum value (output, 1 element)
+    /// * `len` - number of elements of input
+    pub fn new(input:&'a CudaPtr<f32,A>,output:CudaPtr<f32,A>,len:usize) -> ReduceMaxArgs<'a,A> {
+        ReduceMaxArgs {
+            input: CudaConstPtr::new(input),
+            output: output,
+            len: len
+        }
+    }
+}
+impl<'a,A> KernelArgs for ReduceMaxArgs<'a,A>
+    where A: CudaAllocator + 'static {
+    fn as_vec(&mut self) -> Vec<&mut dyn AsKernelPtr> {
+        vec![
+            &mut self.input,
+            &mut self.len,
+            &mut self.output
+        ]
+    }
+}
+/// Implementation of the maximum value reduction used after the per block statistics of the feature transformation layer quantization
+pub struct ReduceMax<'a,A>
+    where A: CudaAllocator + 'static {
+    a:PhantomData<A>,
+    l:PhantomData<&'a ()>
+}
+impl<'a,A> ReduceMax<'a,A>
+    where A: CudaAllocator + 'static {
+    /// Create a ReduceMax instance
+    pub fn new() -> ReduceMax<'a,A> {
+        ReduceMax {
+            a: PhantomData::<A>,
+            l:PhantomData::<&'a ()>
+        }
+    }
+}
+impl<'a,A> Kernel for ReduceMax<'a,A>
+    where A: CudaAllocator + 'static {
+    const FUNC_PTR: *const c_void = reduce_max_float as *const c_void;
+    type Args = ReduceMaxArgs<'a,A>;
+
+    fn launch_config(&self,args:&Self::Args) -> KernelLaunchConfig {
+        // the statistics array is small (one entry per block of FeatureTransformOutputMaxEstimation),
+        // so a single block with grid-stride loops is enough. see reduce_max_float in src/kernel.cu
+        assert!(args.len <= 1024,"reduce_max_float expects at most 1024 elements, got {}",args.len);
+
+        KernelLaunchConfig {
+            grid_dim: dim3 { x: 1, y: 1, z: 1 },
+            block_dim: dim3 { x: ((args.len + 31) / 32 * 32).min(1024) as c_uint, y: 1, z: 1},
+            shared_memory_size: 0
+        }
+    }
 }
 /// Defines the list that is passed to the cuda kernel function as arguments for the computation
 /// of Forward propagation of linear layers specialized for processing HalfKP.
