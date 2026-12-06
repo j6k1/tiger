@@ -551,7 +551,7 @@ impl TrainerCreator {
                                          total_steps,config.eta_min.unwrap_or(0.00001)))
             ).weight_decay(1e-5);
 
-        let net: InputLayer<f32, HalfKP<FEATURES_NUM>, (), _> = InputLayer::new(&device);
+        let net: InputLayer<i8, HalfKP<FEATURES_NUM>, (), _> = InputLayer::new(&device);
 
         let mut nn = net.try_add_layer(|l| {
             QuantizedFeatureTransformLayerBuilder::<FEATURES_NUM,256>::new().build(l,&device,

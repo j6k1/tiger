@@ -1,6 +1,5 @@
 #![allow(incomplete_features)]
 #![feature(generic_const_exprs)]
-#![feature(portable_simd)]
 
 extern crate libc;
 extern crate rand;
@@ -68,7 +67,6 @@ pub mod error;
 #[cfg(feature = "cuda")]
 pub mod kernel;
 pub mod evalutor;
-pub mod math;
 const LEAN_SFEN_READ_SIZE:usize = 1024 * 10000 * 10;
 #[cfg(feature = "cuda")]
 const LEAN_BATCH_SIZE:usize = 8192;

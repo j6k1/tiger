@@ -33,6 +33,15 @@ impl<A,const N:usize> ToCuda<f32,A> for HalfKP<N>
         Ok(self)
     }
 }
+#[cfg(feature = "cuda")]
+impl<A,const N:usize> ToCuda<i8,A> for HalfKP<N>
+    where A: CudaAllocator + 'static {
+    type Output = Self;
+
+    fn to_cuda(self, _: &DeviceGpu<A>) -> Result<Self::Output, TypeConvertError> {
+        Ok(self)
+    }
+}
 impl<const N:usize> HalfKP<N> {
     /// Create an instance of HalfKP
     pub fn new(s:Vec<usize>,o:Vec<usize>) -> HalfKP<N> {
@@ -194,6 +203,15 @@ impl<A,const N:usize> ToCuda<f32,A> for HalfKPList<N>
 
     where A: CudaAllocator + 'static {
    type Output = Self;
+
+    fn to_cuda(self, _: &DeviceGpu<A>) -> Result<Self::Output, TypeConvertError> {
+        Ok(self)
+    }
+}
+#[cfg(feature = "cuda")]
+impl<A,const N:usize> ToCuda<i8,A> for HalfKPList<N>
+    where A: CudaAllocator + 'static {
+    type Output = Self;
 
     fn to_cuda(self, _: &DeviceGpu<A>) -> Result<Self::Output, TypeConvertError> {
         Ok(self)
