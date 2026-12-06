@@ -18,19 +18,17 @@ use rand_distr::{Normal};
 #[cfg(feature = "cuda")]
 use rand_xorshift::XorShiftRng;
 #[cfg(feature = "cuda")]
-use nncombinator::activation::{ClippedReLuBuilder, SigmoidBuilder};
+use nncombinator::activation::{ReLuBuilder, SigmoidBuilder};
 use nncombinator::activation::{ReLu, Sigmoid};
 use nncombinator::arr::{Arr};
 use nncombinator::device::{Device, DeviceCpu, DeviceSimd};
 use nncombinator::layer::{AddLayer, BatchDataType, BatchForwardBase, BatchSize, BatchTrain, ContinueForward, ForwardAll, OutputTensorScalar, PartialForward, PersistProgress, Step, TryAddLayer, Quantization};
 #[cfg(feature = "cuda")]
-use nncombinator::layer::{PreTrainBase,PreTrain};
-#[cfg(feature = "cuda")]
 use nncombinator::layer::input::{InputLayer};
 use nncombinator::layer::input::{DiffInputLayer};
 use nncombinator::layer::output::LinearOutputLayer;
 #[cfg(feature = "cuda")]
-use nncombinator::layer::linear::{LinearLayerBuilder};
+use nncombinator::layer::linear::{QuantizedLinearLayerBuilder};
 #[cfg(feature = "cuda")]
 use nncombinator::layer::activation::{ActivationLayer};
 use nncombinator::layer::activation::{EvaluationActivationLayer};
@@ -43,8 +41,6 @@ use nncombinator::persistence::{Linear, SaveToFile};
 use nncombinator::persistence::{BinFilePersistence, Persistence, PersistenceType};
 #[cfg(feature = "cuda")]
 use nncombinator::scheduler::{Scheduler, CosineAnnealingLR, LinearWarmupLR};
-#[cfg(feature = "cuda")]
-use nncombinator::scheduler::{StepLR};
 use packedsfen::hcpe::reader::HcpeReader;
 use packedsfen::traits::Reader;
 use packedsfen::{hcpe, yaneuraou};
@@ -59,7 +55,9 @@ use usiagent::shogi::{Banmen, KomaKind, Mochigoma, MOCHIGOMA_KINDS, MochigomaCol
 #[cfg(feature = "cuda")]
 use nncombinator::device::{DeviceGpu};
 #[cfg(feature = "cuda")]
-use nncombinator::cuda::{CudaMutPtr, CudaPtr, MemoryMoveTo, MemoryType, ReadMemory, WriteMemory};
+use nncombinator::cuda::{AsMutPtr, CudaMutPtr, CudaPtr, CudaTensor1dPtr, MemoryMoveTo, MemoryType, ReadMemory, WriteMemory};
+#[cfg(feature = "cuda")]
+use crate::kernel::FeatureTransformOutputMaxEstimationGroup;
 #[cfg(feature = "cuda")]
 use nncombinator::cuda::allocator::{CudaAllocator};
 use nncombinator::layer::linear::QuantizedEvaluationLinearLayerBuilder;
@@ -72,7 +70,7 @@ use crate::error::{ApplicationError};
 use crate::features::{HalfKP, HalfKPDiff};
 use crate::layer::diff_feature_transform::DiffFeatureTransformLayerBuilder;
 #[cfg(feature = "cuda")]
-use crate::layer::feature_transform::FeatureTransformLayerBuilder;
+use crate::layer::quantized_feature_transform::{QuantizedFeatureTransformLayerBuilder};
 
 pub const BANMEN_SIZE:usize = 81;
 
@@ -477,11 +475,19 @@ impl TrainerCreator {
     pub fn create<A>(
         save_dir:String, nn_path:String, config:&Config, options:&Matches, allocator:A
     ) -> Result<Trainer<impl BatchNeuralNetwork<f32,DeviceGpu<A>,BinFilePersistence,Linear,HalfKP<FEATURES_NUM>,Arr<f32,1>,LF>,A>, ApplicationError>
-        where A: CudaAllocator + MemoryType + 'static,
+        where A: CudaAllocator + Clone + Debug + MemoryType + 'static,
               for<'a> CudaPtr<f32,A>: ReadMemory<f32> +
                                       WriteMemory<f32> + MemoryMoveTo<f32,CudaMutPtr<'a,f32,A>>,
               CudaPtr<usize,A>: WriteMemory<usize>,
-              CudaPtr<u8,A>: WriteMemory<u8> {
+              CudaPtr<u8,A>: WriteMemory<u8>,
+              // the quantization aware graph keeps int8 activations and int16 weight copies in device
+              // memory, so their raw pointers need the same access as the float ones do
+              CudaPtr<i8,A>: ReadMemory<i8> + WriteMemory<i8>,
+              CudaPtr<i16,A>: WriteMemory<i16>,
+              // the output range estimation of the feature transformation layer keeps its group
+              // table in device memory as well
+              CudaPtr<FeatureTransformOutputMaxEstimationGroup,A>: WriteMemory<FeatureTransformOutputMaxEstimationGroup>,
+              for<'z> CudaMutPtr<'z,i8,A>: AsMutPtr<i8> + WriteMemory<i8> {
 
         //println!("FEATURES_NUM = {}",FEATURES_NUM);
 
@@ -548,28 +554,32 @@ impl TrainerCreator {
         let net: InputLayer<f32, HalfKP<FEATURES_NUM>, (), _> = InputLayer::new(&device);
 
         let mut nn = net.try_add_layer(|l| {
-            FeatureTransformLayerBuilder::<FEATURES_NUM,256>::new().build(l,&device,
+            QuantizedFeatureTransformLayerBuilder::<FEATURES_NUM,256>::new().build(l,&device,
                                                                           || n1.sample(&mut rnd), || 0.0,
                                                                           &optimizer_builder_feature)
         })?.add_layer(|l| {
-            ActivationLayer::new(l, ClippedReLuBuilder::new(&device,1.0,1.0), &device)
+            // ClippedReLu has no gpu implementation yet, so the plain ReLu is used on the int8 grid
+            ActivationLayer::new(l, ReLuBuilder::new(&device), &device)
         }).try_add_layer(|l| {
-            LinearLayerBuilder::<{256 * 2}, 32>::new().build(l, &device,
+            QuantizedLinearLayerBuilder::<i8,i8,{256 * 2}, 32>::new().build(l, &device,
                 || n2.sample(&mut rnd),
                    || 0.0, &optimizer_builder_middle_large)
         })?.add_layer(|l| {
-            ActivationLayer::new(l, ClippedReLuBuilder::new(&device,1.0,1.0), &device)
+            ActivationLayer::new(l, ReLuBuilder::new(&device), &device)
         }).try_add_layer(|l| {
-            LinearLayerBuilder::<32, 32>::new().build(l, &device,
+            QuantizedLinearLayerBuilder::<i8,i8,32, 32>::new().build(l, &device,
                 || n3.sample(&mut rnd),
                    || 0.0 ,&optimizer_builder_middle)
         })?.add_layer(|l| {
-            ActivationLayer::new(l, ClippedReLuBuilder::new(&device,1.0,1.0), &device)
+            ActivationLayer::new(l, ReLuBuilder::new(&device), &device)
         }).try_add_layer(|l| {
-            LinearLayerBuilder::<32, 1>::new().build(l, &device,
+            QuantizedLinearLayerBuilder::<i8,i8,32, 1>::new().build(l, &device,
             move || {
                 n4.sample(&mut rnd)
             },|| (0.503f32 / 0.497f32).ln(), &optimizer_builder_out)
+        })?.try_add_layer(|l| {
+            // the logits are dequantized right before the f32 activation, like the inference network does
+            DequantizeLayerBuilder::<f32,CudaTensor1dPtr<f32,A,1>>::new().build(l, &device)
         })?.add_layer(|l| {
             ActivationLayer::new(l, SigmoidBuilder::new(&device), &device)
         }).try_add_layer(|l| {

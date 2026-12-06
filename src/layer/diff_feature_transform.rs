@@ -11,7 +11,7 @@ use nncombinator::layer::{BatchDataType, BatchSize, Bridge, BridgeBase, Continue
 use nncombinator::mapper::ScalingMapper;
 use nncombinator::persistence::{Linear, LinearPersistence, Persistence};
 use simdoperator::backend::common::Backend;
-use crate::device::{DeviceDiffFeatureTransform, DeviceFeatureTransformEvaluation, DeviceFeatureTransformEvaluationScaling, DeviceQuantizedFeatureTransform};
+use crate::device::{DeviceDiffFeatureTransform, DeviceFeatureTransformEvaluationScaling, DeviceFeatureTransformPartialEvaluation, DeviceQuantizedFeatureTransform};
 use crate::features::HalfKP;
 
 pub struct DiffFeatureTransformLayer<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize>
@@ -115,7 +115,7 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> Forward<HalfKP<NI>,Result<<
           C: 'static,
           B: 'static,
           D: Device<U> +
-             DeviceFeatureTransformEvaluation<U,C,B,NI,NO> +
+             DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO> +
              DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> + 'static,
           U: Default + Clone + Copy + Debug + Send + Sync + 'static,
           I: Debug + Send + Sync + 'static,
@@ -134,7 +134,7 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> ForwardAll for DiffFeatureT
           C: 'static,
           B: 'static,
           D: Device<U> +
-             DeviceFeatureTransformEvaluation<U,C,B,NI,NO> +
+             DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO> +
              DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> + 'static,
           U: Default + Clone + Copy + Debug + Send + Sync + 'static,
           I: Debug + Send + Sync + 'static,
@@ -159,12 +159,12 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> PartialForward for DiffFeat
           I: Debug + Send + Sync + 'static,
           DI: Debug,
           for<'a> D: Device<U> +
-                     DeviceFeatureTransformEvaluation<U,C,B,NI,NO> +
+                     DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO> +
                      DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> +
                      DeviceDiffFeatureTransform<U,DI,C,B,NI,NO> + 'static,
           [(); NO * 2]: {
-    type PartialInput = <D as DeviceFeatureTransformEvaluation<U,C,B,NI,NO>>::Output;
-    type PartialOutput = <D as DeviceFeatureTransformEvaluation<U,C,B,NI,NO>>::Output;
+    type PartialInput = <D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output;
+    type PartialOutput = <D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output;
     type DiffInput = DI;
 
     fn partial_forward(&self, input: Self::Input) -> Result<Self::PartialOutput, EvaluateError> {
@@ -186,7 +186,7 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> ForwardDiff for DiffFeature
           I: Debug + Send + Sync + 'static,
           DI: Debug,
           for<'a> D: Device<U> +
-                     DeviceFeatureTransformEvaluation<U,C,B,NI,NO> +
+                     DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO> +
                      DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> +
                      DeviceDiffFeatureTransform<U,DI,C,B,NI,NO> +
                      DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> + 'static,
@@ -208,11 +208,11 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> ContinueForward for DiffFea
       I: Debug + Send + Sync,
       DI: Debug,
       for<'a> D: Device<U> +
-                 DeviceFeatureTransformEvaluation<U,C,B,NI,NO> +
+                 DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO> +
                  DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> +
                  DeviceDiffFeatureTransform<U,DI,C,B,NI,NO> + 'static,
-      Self: PartialForward<PartialInput=<D as DeviceFeatureTransformEvaluation<U,C,B,NI,NO>>::Output,PartialOutput=<D as DeviceFeatureTransformEvaluation<U,C,B,NI,NO>>::Output>,
-      <D as DeviceFeatureTransformEvaluation<U,C,B,NI,NO>>::Output: Clone,
+      Self: PartialForward<PartialInput=<D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output,PartialOutput=<D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output>,
+      <D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output: Clone,
       Self: ForwardAll<Input=<P as ForwardAll>::Output,Output=<D as DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO>>::ScaledOutput>,
       [(); NO * 2]: {
     fn continue_forward(&self, input: &Self::PartialInput) -> Result<Self::Output, EvaluateError> {
@@ -274,17 +274,17 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> BridgeBase
           I: Debug + Send + Sync + 'static,
           DI: Debug + 'static,
           D: Device<U> +
-             DeviceFeatureTransformEvaluation<U,C,B,NI,NO> +
+             DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO> +
              DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> +
-             DeviceQuantizedFeatureTransform<C,B,NI,NO> +
+             DeviceQuantizedFeatureTransform<Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO,QUnits=C,QBias=B> +
              DeviceBridge<U,f32,<D as DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO>>::ScaledOutput,D::RealOutput> +
              DeviceScale<f32,D::RealOutput,NO>,
           C: 'static,
           B: 'static,
           <D as DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO>>::ScaledOutput: Debug + BatchDataType + 'static,
           <<D as DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO>>::ScaledOutput as BatchDataType>::Type: Debug + BatchSize + 'static,
-          <D as DeviceQuantizedFeatureTransform<C,B,NI,NO>>::RealOutput: Debug + BatchDataType + 'static,
-          <<D as DeviceQuantizedFeatureTransform<C,B,NI,NO>>::RealOutput as BatchDataType>::Type: Debug + BatchSize + 'static,
+          <D as DeviceQuantizedFeatureTransform<Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO>>::RealOutput: Debug + BatchDataType + 'static,
+          <<D as DeviceQuantizedFeatureTransform<Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO>>::RealOutput as BatchDataType>::Type: Debug + BatchSize + 'static,
           [(); NO * 2]: {
     type UseDevice = D;
     type RealScale = D::RealOutput;
@@ -301,15 +301,15 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> Bridge
           C: 'static,
           B: 'static,
           D: Device<U> +
-             DeviceFeatureTransformEvaluation<U,C,B,NI,NO> +
+             DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO> +
              DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> +
-             DeviceQuantizedFeatureTransform<C,B,NI,NO> +
+             DeviceQuantizedFeatureTransform<Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO,QUnits=C,QBias=B> +
              DeviceBridge<U,f32,<D as DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO>>::ScaledOutput,D::RealOutput> +
              DeviceScale<f32,D::RealOutput,NO>,
           <D as DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO>>::ScaledOutput: Debug + BatchDataType + 'static,
           <<D as DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO>>::ScaledOutput as BatchDataType>::Type: Debug + BatchSize + 'static,
-          <D as DeviceQuantizedFeatureTransform<C,B,NI,NO>>::RealOutput: Debug + BatchDataType + 'static,
-          <<D as DeviceQuantizedFeatureTransform<C,B,NI,NO>>::RealOutput as BatchDataType>::Type: Debug + BatchSize + 'static,
+          <D as DeviceQuantizedFeatureTransform<Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO>>::RealOutput: Debug + BatchDataType + 'static,
+          <<D as DeviceQuantizedFeatureTransform<Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO>>::RealOutput as BatchDataType>::Type: Debug + BatchSize + 'static,
           Self: ForwardAll<Output=<D as DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO>>::ScaledOutput>,
           [(); NO * 2]: {
     type RealMapper<'a> = ScalingMapper<'a,f32,D::ScaledOutput,D::RealOutput,D,NO>
@@ -329,7 +329,7 @@ impl<T,U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> Quantization<T,Linear> fo
           I: Debug + Send + Sync,
           DI: Debug,
           D: Device<U> +
-             DeviceQuantizedFeatureTransform<C,B,NI,NO> + 'static {
+             DeviceQuantizedFeatureTransform<Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO,QUnits=C,QBias=B> + 'static {
     fn quantization(&mut self, persistence: &mut T) -> Result<(), TrainingError> {
         let mut bias = Arr::<f32,NO>::new();
 

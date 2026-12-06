@@ -207,7 +207,7 @@ impl<U,P,I,C,B,D,OP,const NI:usize,const NO:usize> Forward<HalfKP<NI>,Result<<D 
           [(); NO*2]: {
     #[inline]
     fn forward(&self, input:&HalfKP<NI>) -> Result<<D as DeviceFeatureTransformEvaluation<U,C,B,NI,NO>>::Output,EvaluateError> {
-        self.device.forward_feature_transform(&self.bias,&self.units,input.into())
+        self.device.forward_feature_transform(&self.bias,&self.units,input.into(),0)
     }
 }
 
@@ -448,7 +448,7 @@ impl<U,P,I,C,B,D,OP,const NI:usize,const NO:usize> BatchForward for FeatureTrans
     fn batch_forward(&self, input: Self::BatchInput) -> Result<Self::BatchOutput, TrainingError> {
         let input = self.parent.batch_forward(input)?;
 
-        self.device.batch_forward_feature_transform(&self.bias,&self.units,(&input).into())
+        self.device.batch_forward_feature_transform(&self.bias,&self.units,(&input).into(),0)
     }
 }
 
@@ -489,7 +489,7 @@ impl<U,P,I,C,B,D,OP,const NI:usize,const NO:usize> BatchPreTrain for FeatureTran
         let r = self.parent.batch_pre_train(input)?;
 
         let u = r.map(|input| {
-            self.device.batch_forward_feature_transform(&self.bias,&self.units,input.into())
+            self.device.batch_forward_feature_transform(&self.bias,&self.units,input.into(),0)
         })?;
 
         Ok(Cons(r,u))

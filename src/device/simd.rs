@@ -10,19 +10,24 @@ use simdoperator::{AccVector, Matrix, Vector, VectorMut, VectorView};
 use simdoperator::backend::avx2::Avx2;
 use simdoperator::error::InstantiationError;
 use usiagent::shogi::{KomaKind, MochigomaKind, Teban};
-use crate::device::{DeviceDiffFeatureTransform, DeviceFeatureTransformEvaluation, DeviceFeatureTransformEvaluationScaling, DeviceQuantizedFeatureTransform};
+use crate::device::{DeviceDiffFeatureTransform, DeviceFeatureTransformEvaluationScaling, DeviceFeatureTransformPartialEvaluation, DeviceQuantizedFeatureTransform};
 use crate::features::{HalfKPDiff, HalfKPView};
 use crate::nn::{InputCreator, MOCHIGOMA_END, OPPONENT_INDEX_MAP, PIECE_END, SELF_INDEX_MAP};
 
 // Scale applied to weights and bias when they are quantized
 pub(crate) const SCALE:f32 = 512.;
 
-impl<BE,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<Arr2<i16, NI, NO>, Arr<i16, NO>, NI, NO> for DeviceSimd<BE>
+impl<BE,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<Arr2<f32, NI, NO>, Arr<f32, NO>, NI, NO> for DeviceSimd<BE>
     where BE: Backend,
           [(); NO*2]: Sized {
     type RealOutput = Arr<f32,{NO*2}>;
+    // the gather of forward_feature_transform adds a whole row of outputs per active feature index,
+    // so the quantized weights stay row major here instead of taking the column major layout that a
+    // linear layer uses for its dot products
+    type QUnits = Arr2<i16, NI, NO>;
+    type QBias = Arr<i16, NO>;
     fn quantization(&self, units: &Arr2<f32, NI, NO>, bias: &Arr<f32, NO>)
-        -> Result<(f32,usize,f32,f32,Arr2<i16, NI, NO>, Arr<i16, NO>),SpecializationError> {
+        -> Result<(f32,usize,f32,f32,Self::QUnits,Self::QBias),SpecializationError> {
         let mut qunits = Arr2::<i16, NI, NO>::new();
 
         for (row, mut qrow) in units.iter().zip(qunits.iter_mut()) {
@@ -368,7 +373,7 @@ impl<BE,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<Arr2<i
         Ok((1. / scale,shift,scale,next_input_max,qunits,qbias.try_into()?))
     }
 }
-impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluation<i8,Arr2<i16, NI, NO>, Arr<i16, NO>, NI, NO> for DeviceSimd<BE>
+impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformPartialEvaluation<i8,Arr2<i16, NI, NO>, Arr<i16, NO>, NI, NO> for DeviceSimd<BE>
     where BE: Backend,
           for<'a,'b> VectorMut<'a,i32,NO,BE>: AddAssign<Vector<'b,i16,NO,BE>>,
           [(); NO*2]: Sized {
@@ -407,7 +412,7 @@ impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluationScalin
           [(); NO*2]: Sized {
     type ScaledOutput = Arr<i8,{NO*2}>;
 
-    fn forward_feature_transform_scaling<'a>(&self, shift: usize, input: &<Self as DeviceFeatureTransformEvaluation<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO>>::Output) -> Result<Self::ScaledOutput, EvaluateError> {
+    fn forward_feature_transform_scaling<'a>(&self, shift: usize, input: &<Self as DeviceFeatureTransformPartialEvaluation<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO>>::Output) -> Result<Self::ScaledOutput, EvaluateError> {
         let input = Vector::try_from(input)?;
 
         let operator = UnaryInputOperator::new().compose(|p| {
@@ -423,7 +428,7 @@ impl<BE,const NI: usize, const NO: usize> DeviceFeatureTransformEvaluationScalin
 }
 impl<BE,const NI: usize,const NO: usize> DeviceDiffFeatureTransform<i8,HalfKPDiff<SignInt<i16>>,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO> for DeviceSimd<BE>
     where BE: Backend,
-          DeviceSimd<BE>: DeviceFeatureTransformEvaluation<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO,Output=Arr<i32,{NO*2}>>,
+          DeviceSimd<BE>: DeviceFeatureTransformPartialEvaluation<i8,Arr2<i16,NI,NO>,Arr<i16,NO>,NI,NO,Output=Arr<i32,{NO*2}>>,
           Arr<i32,{NO*2}>: TryFrom<Vec<i32>,Error=TypeConvertError>,
           for<'a> VectorView<'a,i32,NO>: From<&'a Vector<'a,i32,NO,BE>>,
           for<'a,'b> VectorMut<'a,i32,NO,BE>: LinearCombination<VectorView<'b,i16,NO>,SignInt<i16>>,

@@ -26,11 +26,13 @@ use nncombinator::cuda::{CudaConstPtr, CudaTensor1dPtr, CudaTensor2dPtr, CudaVec
 #[cfg(feature = "cuda")]
 use nncombinator::cuda::allocator::CudaAllocator;
 #[cfg(feature = "cuda")]
+use nncombinator::quantization::Quantizable;
+#[cfg(feature = "cuda")]
 use crate::kernel::{TransformFeaturesForward, TransformFeaturesForwardArgs, TransformFeaturesForwardBatch, TransformFeaturesForwardBatchArgs, TransformFeaturesGradient, TransformFeaturesGradientArgs, TransformFeaturesGradientBatch, TransformFeaturesGradientBatchArgs, TransformFeaturesInputToBits, TransformFeaturesInputToBitsArgs};
 #[cfg(feature = "cuda")]
 use crate::kernel::{FeatureTransformQuantizingWeights, FeatureTransformQuantizingWeightsArgs, FeatureTransformOutputMaxEstimation, FeatureTransformOutputMaxEstimationArgs, FeatureTransformOutputMaxEstimationGroup, FeatureTransformOutputMaxEstimationRange, ReduceMax, ReduceMaxArgs};
 #[cfg(feature = "cuda")]
-use crate::kernel::{QuantizedTransformFeaturesForward, QuantizedTransformFeaturesForwardArgs};
+use crate::kernel::{QuantizedTransformFeaturesForward, QuantizedTransformFeaturesForwardArgs, QuantizedTransformFeaturesForwardBatch, QuantizedTransformFeaturesForwardBatchArgs};
 #[cfg(feature = "cuda")]
 use crate::nn::{BANMEN_SIZE, MOCHIGOMA_END};
 use crate::math::Bits;
@@ -40,7 +42,7 @@ pub trait DeviceFeatureTransform<U,T,B,const NI: usize,const NO: usize>: DeviceF
     type BatchOutput: BatchSize + Debug + 'static;
     fn backward_feature_transform_weight_gradient<'a>(&self,input:HalfKPView<'a,NI>,loss:&'a Self::Output) -> Result<T,TrainingError>;
     fn backward_feature_transform_bias_gradient<'a>(&self,loss:&'a Self::Output) -> Result<B,TrainingError>;
-    fn batch_forward_feature_transform<'a>(&self,bias:&B,units:&T,input:HalfKPListView<'a,NI>) -> Result<Self::BatchOutput,TrainingError>;
+    fn batch_forward_feature_transform<'a>(&self,bias:&B,units:&T,input:HalfKPListView<'a,NI>,shift:usize) -> Result<Self::BatchOutput,TrainingError>;
     fn batch_backward_feature_transform_weight_gradient<'a>(&self,input:HalfKPListView<'a,NI>,loss:&'a Self::BatchOutput) -> Result<T,TrainingError>;
     fn batch_feature_transform_bias_gradient<'a>(&self,loss:&'a Self::BatchOutput) -> Result<B,TrainingError>;
 }
@@ -48,23 +50,42 @@ pub trait DeviceFeatureTransform<U,T,B,const NI: usize,const NO: usize>: DeviceF
 pub trait DeviceFeatureTransformEvaluation<U,T,B,const NI: usize,const NO: usize>
     where U: Default + Clone + Copy + Debug + Send + Sync + 'static, [(); NO*2]: {
     type Output: BatchDataType + Debug + 'static;
+    fn forward_feature_transform<'a>(&self,bias:&B,units:&T,input:HalfKPView<'a,NI>,shift:usize) -> Result<Self::Output,EvaluateError>;
+}
+/// Forward evaluation of the feature transformation layer for partial (diff applied) propagation.
+/// It returns the raw unscaled accumulation value so that a diff update can be added before the
+/// quantized activation is formed, therefore it takes no shift argument and the scaling to int8
+/// happens separately through [`DeviceFeatureTransformEvaluationScaling`].
+pub trait DeviceFeatureTransformPartialEvaluation<U,T,B,const NI: usize,const NO: usize>
+    where U: Default + Clone + Copy + Debug + Send + Sync + 'static, [(); NO*2]: {
+    type Output: BatchDataType + Debug + 'static;
     fn forward_feature_transform<'a>(&self,bias:&B,units:&T,input:HalfKPView<'a,NI>) -> Result<Self::Output,EvaluateError>;
 }
-pub trait DeviceFeatureTransformEvaluationScaling<U,T,B,const NI:usize, const NO: usize>: DeviceFeatureTransformEvaluation<U,T,B,NI,NO>
+pub trait DeviceFeatureTransformEvaluationScaling<U,T,B,const NI:usize, const NO: usize>: DeviceFeatureTransformPartialEvaluation<U,T,B,NI,NO>
     where U: Default + Clone + Copy + Debug + Send + Sync + 'static, [(); NO*2]: {
     type ScaledOutput: BatchDataType + Debug + 'static;
-    fn forward_feature_transform_scaling<'a>(&self,shift:usize,input: &<Self as DeviceFeatureTransformEvaluation<U,T,B,NI,NO>>::Output) -> Result<Self::ScaledOutput,EvaluateError>;
+    fn forward_feature_transform_scaling<'a>(&self,shift:usize,input: &<Self as DeviceFeatureTransformPartialEvaluation<U,T,B,NI,NO>>::Output) -> Result<Self::ScaledOutput,EvaluateError>;
 }
-pub trait DeviceDiffFeatureTransform<U,I,T,B,const NI: usize,const NO: usize>: DeviceFeatureTransformEvaluation<U,T,B,NI,NO>
+pub trait DeviceDiffFeatureTransform<U,I,T,B,const NI: usize,const NO: usize>: DeviceFeatureTransformPartialEvaluation<U,T,B,NI,NO>
     where U: Default + Clone + Copy + Debug + Send + Sync + 'static,
           [(); NO*2]: {
     fn forward_diff_feature_transform(&self, bias: &B, units: &T, input: &I, partial_input: &Self::Output) -> Result<Self::Output, EvaluateError>;
 }
 
+/// Quantizes the f32 master weights of a feature transformation layer on the device that owns them.
+/// `T` and `B` are the master weight containers **as they are stored on that device**, so the GPU
+/// implementation quantizes device tensors without any host round trip. [`Self::QUnits`] and
+/// [`Self::QBias`] name the i16 storage its forward propagation reads: unlike a linear layer, the
+/// HalfKP gather adds one contiguous NO-length row per active feature index, so the CPU keeps the
+/// row major `Arr2<i16>` instead of nncombinator's canonical column major quantized layout.
 pub trait DeviceQuantizedFeatureTransform<T,B,const NI: usize, const NO: usize> {
     type RealOutput: BatchDataType + Debug + 'static;
-    fn quantization(&self, units: &Arr2<f32, NI, NO>, bias: &Arr<f32, NO>)
-        -> Result<(f32,usize,f32,f32,T,B),SpecializationError>;
+    /// i16 weight container read by forward_feature_transform on this device
+    type QUnits;
+    /// i16 bias container read by forward_feature_transform on this device
+    type QBias;
+    fn quantization(&self, units: &T, bias: &B)
+        -> Result<(f32,usize,f32,f32,Self::QUnits,Self::QBias),SpecializationError>;
 }
 #[cfg(target_feature = "avx512f")]
 pub const LANES_F32: usize = 16;
@@ -102,7 +123,7 @@ impl<const NI: usize,const NO:usize> DeviceFeatureTransformEvaluation<f32,Arr2<f
     where [(); NO*2]: {
     type Output = Arr<f32, { NO * 2 }>;
     #[inline]
-    fn forward_feature_transform<'a>(&self, bias: &Arr<f32, NO>, units: &Arr2<f32, NI, NO>, input: HalfKPView<'a, NI>)
+    fn forward_feature_transform<'a>(&self, bias: &Arr<f32, NO>, units: &Arr2<f32, NI, NO>, input: HalfKPView<'a, NI>, _shift: usize)
                                      -> Result<Arr<f32, { NO * 2 }>, EvaluateError> {
         let mut result = [0.0; NO * 2];
 
@@ -154,6 +175,18 @@ impl<const NI: usize,const NO:usize> DeviceFeatureTransformEvaluation<f32,Arr2<f
         Ok(Arr::from(result))
     }
 }
+// the f32 cpu path has no quantization grid: the partial evaluation simply forwards to the float
+// forward with no shift, which keeps the unquantized diff layer implementation working unchanged
+impl<const NI: usize,const NO:usize> DeviceFeatureTransformPartialEvaluation<f32,Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO> for DeviceCpu
+    where DeviceCpu: DeviceFeatureTransformEvaluation<f32,Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO>,
+          [(); NO*2]: {
+    type Output = <DeviceCpu as DeviceFeatureTransformEvaluation<f32,Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO>>::Output;
+    #[inline]
+    fn forward_feature_transform<'a>(&self,bias:&Arr<f32,NO>,units:&Arr2<f32,NI,NO>,input:HalfKPView<'a,NI>)
+                                     -> Result<Self::Output, EvaluateError> {
+        DeviceFeatureTransformEvaluation::forward_feature_transform(self,bias,units,input,0)
+    }
+}
 impl<const NI: usize,const NO:usize> DeviceFeatureTransform<f32,Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO> for DeviceCpu
     where [(); NO*2]: {
     type BatchOutput = SerializedVec<f32, Arr<f32,{NO*2}>>;
@@ -202,11 +235,11 @@ impl<const NI: usize,const NO:usize> DeviceFeatureTransform<f32,Arr2<f32,NI,NO>,
     }
 
     #[inline]
-    fn batch_forward_feature_transform<'a>(&self,bias:&Arr<f32,NO>,units:&Arr2<f32,NI,NO>,input:HalfKPListView<'a,NI>)
+    fn batch_forward_feature_transform<'a>(&self,bias:&Arr<f32,NO>,units:&Arr2<f32,NI,NO>,input:HalfKPListView<'a,NI>,_shift:usize)
          -> Result<SerializedVec<f32,Arr<f32,{NO*2}>>,TrainingError> {
         
         Ok(<&'a Vec<HalfKP<NI>>>::from(input).par_iter().map(|input| {
-            self.forward_feature_transform(bias, units, input.into())
+            DeviceFeatureTransformEvaluation::forward_feature_transform(self, bias, units, input.into(), _shift)
         }).collect::<Result<Vec<_>,_>>()?.into())
     }
 
@@ -307,7 +340,7 @@ impl<A,const NI: usize,const NO:usize> DeviceFeatureTransformEvaluation<f32,Cuda
           for<'a> ReduceLinearBatch::<'a,f32,A,NO>: Kernel<Args=ReduceLinearBatchArgs<'a,f32,A,NO>>, [(); NO*2]: {
     type Output = CudaTensor1dPtr<f32,A,{NO*2}>;
     #[inline]
-    fn forward_feature_transform<'a>(&self,bias:&CudaTensor1dPtr<f32,A,NO>,units:&CudaTensor2dPtr<f32,A,NI,NO>,input:HalfKPView<'a,NI>)
+    fn forward_feature_transform<'a>(&self,bias:&CudaTensor1dPtr<f32,A,NO>,units:&CudaTensor2dPtr<f32,A,NI,NO>,input:HalfKPView<'a,NI>,_shift:usize)
                                      -> Result<CudaTensor1dPtr<f32,A,{NO*2}>,EvaluateError> {
         let (indexes,boundaries):(Vec<size_t>,Vec<size_t>) = (&input).into();
 
@@ -410,7 +443,7 @@ impl<A,const NI: usize,const NO:usize> DeviceFeatureTransform<f32,CudaTensor2dPt
 
     #[inline]
     fn batch_forward_feature_transform<'a>(&self,bias:&CudaTensor1dPtr<f32,A,NO>,units:&CudaTensor2dPtr<f32,A,NI,NO>,
-                                            input:HalfKPListView<'a,NI>)
+                                            input:HalfKPListView<'a,NI>,_shift:usize)
          -> Result<CudaVec<f32,CudaTensor1dPtr<f32,A,{NO*2}>,A>,TrainingError> {
         let (indexes,boundaries):(Vec<size_t>,Vec<size_t>) = (&input).into();
 
@@ -572,8 +605,8 @@ fn feature_transform_output_max_estimation_groups() -> [FeatureTransformOutputMa
     groups
 }
 #[cfg(feature = "cuda")]
-impl<A,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<CudaTensor2dPtr<i16,A,NI,NO>,CudaTensor1dPtr<i16,A,NO>,NI,NO> for DeviceGpu<A>
-    where A: CudaAllocator + Clone,
+impl<A,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<CudaTensor2dPtr<f32,A,NI,NO>,CudaTensor1dPtr<f32,A,NO>,NI,NO> for DeviceGpu<A>
+    where A: CudaAllocator + Clone + 'static,
           CudaPtr<f32,A>: ReadMemory<f32> + WriteMemory<f32>,
           CudaPtr<FeatureTransformOutputMaxEstimationGroup,A>: WriteMemory<FeatureTransformOutputMaxEstimationGroup>,
           for<'a> FeatureTransformQuantizingWeights::<'a,A,NI,NO>: Kernel<Args=FeatureTransformQuantizingWeightsArgs<'a,A,NI,NO>>,
@@ -581,19 +614,16 @@ impl<A,const NI: usize, const NO: usize> DeviceQuantizedFeatureTransform<CudaTen
           for<'a> ReduceMax::<'a,A>: Kernel<Args=ReduceMaxArgs<'a,A>>,
           [(); NO*2]: {
     type RealOutput = Arr<f32,{NO*2}>;
+    // the quantized copies keep the device tensor container and the row major layout of the master
+    // weights, which is exactly what forward_transform_features_batch_short gathers
+    type QUnits = <CudaTensor2dPtr<f32,A,NI,NO> as Quantizable<i16>>::Quantized;
+    type QBias = <CudaTensor1dPtr<f32,A,NO> as Quantizable<i16>>::Quantized;
 
-    fn quantization(&self, units: &Arr2<f32, NI, NO>, bias: &Arr<f32, NO>)
-        -> Result<(f32,usize,f32,f32,CudaTensor2dPtr<i16,A,NI,NO>,CudaTensor1dPtr<i16,A,NO>),SpecializationError> {
-        // upload the f32 weights and quantize them into i16 on device memory
-        let mut d_units = CudaTensor2dPtr::<f32,A,NI,NO>::new(self.get_allocator())?;
-
-        d_units.memcpy(units.as_raw_slice().as_ptr(),NI * NO)?;
-
-        let mut d_bias = CudaTensor1dPtr::<f32,A,NO>::new(self.get_allocator())?;
-
-        d_bias.memcpy(bias.as_raw_slice().as_ptr(),NO)?;
-
-        let mut quantizing_args = FeatureTransformQuantizingWeightsArgs::new(&d_units,&d_bias,
+    fn quantization(&self, units: &CudaTensor2dPtr<f32,A,NI,NO>, bias: &CudaTensor1dPtr<f32,A,NO>)
+        -> Result<(f32,usize,f32,f32,Self::QUnits,Self::QBias),SpecializationError> {
+        // the master weights already live in device memory, so they are read straight from the device
+        // tensors and no host transfer is needed at all
+        let mut quantizing_args = FeatureTransformQuantizingWeightsArgs::new(units,bias,
                                                                              CudaTensor2dPtr::<i16,A,NI,NO>::new(self.get_allocator())?,
                                                                              CudaTensor1dPtr::<i16,A,NO>::new(self.get_allocator())?,
                                                                              simd::SCALE);
@@ -654,13 +684,15 @@ impl<A,const NI: usize,const NO:usize> DeviceFeatureTransformEvaluation<i8,CudaT
     where A: CudaAllocator + Clone,
           CudaPtr<size_t,A>: WriteMemory<size_t>,
           [(); NO*2]: {
-    type Output = CudaTensor1dPtr<i32,A,{NO*2}>;
+    type Output = CudaTensor1dPtr<i8,A,{NO*2}>;
     // quantized forward of the feature transformation layer. the accumulation is done in exact
-    // int32 arithmetic like the CPU reference (src/device/simd.rs), so both agree bit for bit.
-    // backpropagation stays on the f32 kernels, so no gradient path is implemented here
+    // int32 arithmetic like the CPU reference (src/device/simd.rs), then saturating right-shifted
+    // by shift and demoted to int8 inside the kernel, so the result matches the scaled CPU value
+    // bit for bit while staying on the quantized grid for the next layer.
+    // backpropagation stays on the f32 master weight kernels, so no gradient path is used here
     #[inline]
-    fn forward_feature_transform<'a>(&self,bias:&CudaTensor1dPtr<i16,A,NO>,units:&CudaTensor2dPtr<i16,A,NI,NO>,input:HalfKPView<'a,NI>)
-                                     -> Result<CudaTensor1dPtr<i32,A,{NO*2}>,EvaluateError> {
+    fn forward_feature_transform<'a>(&self,bias:&CudaTensor1dPtr<i16,A,NO>,units:&CudaTensor2dPtr<i16,A,NI,NO>,input:HalfKPView<'a,NI>,shift:usize)
+                                     -> Result<CudaTensor1dPtr<i8,A,{NO*2}>,EvaluateError> {
         let (indexes,boundaries):(Vec<size_t>,Vec<size_t>) = (&input).into();
 
         let mut indexes_ptr = CudaPtr::new(indexes.len(),self.get_allocator())?;
@@ -669,20 +701,82 @@ impl<A,const NI: usize,const NO:usize> DeviceFeatureTransformEvaluation<i8,CudaT
         indexes_ptr.memcpy(indexes.as_ptr(),indexes.len())?;
         boundaries_ptr.memcpy(boundaries.as_ptr(),3)?;
 
-        let output = CudaTensor1dPtr::<i32,A,{NO*2}>::new(self.get_allocator())?;
+        let output = CudaTensor1dPtr::<i8,A,{NO*2}>::new(self.get_allocator())?;
 
         let mut args = QuantizedTransformFeaturesForwardArgs::new(
             indexes_ptr,
             boundaries_ptr,
             CudaConstPtr::new(units),
             CudaConstPtr::new(bias),
-            output);
+            output,
+            shift);
 
         let mut kernel = QuantizedTransformFeaturesForward::<A,NI,NO>::new();
 
         kernel.launch(&mut args)?;
 
         Ok(args.output)
+    }
+}
+#[cfg(feature = "cuda")]
+impl<A,const NI: usize,const NO:usize> DeviceFeatureTransform<i8,CudaTensor2dPtr<i16,A,NI,NO>,CudaTensor1dPtr<i16,A,NO>,NI,NO> for DeviceGpu<A>
+    where A: CudaAllocator + Clone,
+          CudaPtr<size_t,A>: WriteMemory<size_t>,
+          [(); NO*2]: {
+    type BatchOutput = CudaVec<i8,CudaTensor1dPtr<i8,A,{NO*2}>,A>;
+
+    // the quantized weights are not differentiable: training backpropagates through the f32 master
+    // weights with the float kernels, so these paths must never be reached during learning
+    #[inline]
+    fn backward_feature_transform_weight_gradient<'a>(&self,_input:HalfKPView<'a,NI>,_loss:&'a Self::Output) -> Result<CudaTensor2dPtr<i16,A,NI,NO>,TrainingError> {
+        unimplemented!("the quantized feature transformation layer backpropagates through its f32 master weights")
+    }
+
+    #[inline]
+    fn backward_feature_transform_bias_gradient<'a>(&self,_loss:&'a Self::Output) -> Result<CudaTensor1dPtr<i16,A,NO>,TrainingError> {
+        unimplemented!("the quantized feature transformation layer backpropagates through its f32 master weights")
+    }
+
+    #[inline]
+    fn batch_forward_feature_transform<'a>(&self,bias:&CudaTensor1dPtr<i16,A,NO>,units:&CudaTensor2dPtr<i16,A,NI,NO>,
+                                            input:HalfKPListView<'a,NI>,shift:usize)
+         -> Result<CudaVec<i8,CudaTensor1dPtr<i8,A,{NO*2}>,A>,TrainingError> {
+        let (indexes,boundaries):(Vec<size_t>,Vec<size_t>) = (&input).into();
+
+        let len = input.size();
+
+        let mut indexes_ptr = CudaPtr::new(indexes.len(),self.get_allocator())?;
+        let mut boundaries_ptr = CudaPtr::new(boundaries.len(),self.get_allocator())?;
+
+        indexes_ptr.memcpy(indexes.as_ptr(),indexes.len())?;
+        boundaries_ptr.memcpy(boundaries.as_ptr(), boundaries.len())?;
+
+        let output = CudaVec::<i8,CudaTensor1dPtr<i8,A,{NO*2}>,A>::new(len,self.get_allocator())?;
+
+        let mut args = QuantizedTransformFeaturesForwardBatchArgs::new(
+            indexes_ptr,
+            boundaries_ptr,
+            CudaConstPtr::new(units),
+            CudaConstPtr::new(bias),
+            output,
+            len,
+            shift);
+
+        let mut kernel = QuantizedTransformFeaturesForwardBatch::<A,NI,NO>::new();
+
+        kernel.launch(&mut args)?;
+
+        Ok(args.output)
+    }
+
+    #[inline]
+    fn batch_backward_feature_transform_weight_gradient<'a>(&self,_input:HalfKPListView<'a,NI>,_loss:&'a Self::BatchOutput) -> Result<CudaTensor2dPtr<i16,A,NI,NO>,TrainingError> {
+        unimplemented!("the quantized feature transformation layer backpropagates through its f32 master weights")
+    }
+
+    #[inline]
+    fn batch_feature_transform_bias_gradient<'a>(&self,_loss:&'a Self::BatchOutput) -> Result<CudaTensor1dPtr<i16,A,NO>,TrainingError> {
+        unimplemented!("the quantized feature transformation layer backpropagates through its f32 master weights")
     }
 }
 impl<const NI: usize,const NO: usize> DeviceDiffFeatureTransform<f32,HalfKPDiff<SignFloat<f32>>,Arr2<f32,NI,NO>,Arr<f32,NO>,NI,NO> for DeviceCpu
