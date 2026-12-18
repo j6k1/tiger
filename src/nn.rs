@@ -516,7 +516,7 @@ impl TrainerCreator {
             ).seq(config.warmup_epochs.unwrap_or(0),
                   CosineAnnealingLR::new(config.learning_rate.unwrap_or(0.001),
                                          total_steps,config.eta_min.unwrap_or(0.00001)))
-            ).weight_decay(1e-5);
+            ).weight_decay(1e-6);
 
         let optimizer_builder_middle_large = AdamWBuilder::new(&device)
             .lr(config.learning_rate.unwrap_or(0.001))
@@ -527,7 +527,7 @@ impl TrainerCreator {
             ).seq(config.warmup_epochs.unwrap_or(0),
                   CosineAnnealingLR::new(config.learning_rate.unwrap_or(0.001),
                                          total_steps,config.eta_min.unwrap_or(0.00001)))
-            ).weight_decay(1e-5);
+            ).weight_decay(1e-6);
 
         let optimizer_builder_middle = AdamWBuilder::new(&device)
             .lr(config.learning_rate.unwrap_or(0.001))
@@ -538,7 +538,7 @@ impl TrainerCreator {
             ).seq(config.warmup_epochs.unwrap_or(0),
                   CosineAnnealingLR::new(config.learning_rate.unwrap_or(0.001),
                                          total_steps,config.eta_min.unwrap_or(0.00001)))
-            ).weight_decay(1e-5);
+            ).weight_decay(1e-6);
 
         let optimizer_builder_out = AdamWBuilder::new(&device)
             .lr(config.learning_rate.unwrap_or(0.001))
@@ -549,7 +549,7 @@ impl TrainerCreator {
             ).seq(config.warmup_epochs.unwrap_or(0),
                   CosineAnnealingLR::new(config.learning_rate.unwrap_or(0.001),
                                          total_steps,config.eta_min.unwrap_or(0.00001)))
-            ).weight_decay(1e-5);
+            ).weight_decay(1e-6);
 
         let net: InputLayer<i8, HalfKP<FEATURES_NUM>, (), _> = InputLayer::new(&device);
 
