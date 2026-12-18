@@ -3,8 +3,6 @@ use std::marker::PhantomData;
 use libc::size_t;
 use simdoperator::traits::Sign;
 #[cfg(feature = "cuda")]
-use nncombinator::ope::UnitValue;
-#[cfg(feature = "cuda")]
 use nncombinator::error::TypeConvertError;
 use nncombinator::layer::{BatchDataType, BatchSize};
 #[cfg(feature = "cuda")]
