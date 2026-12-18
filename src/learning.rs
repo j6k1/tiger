@@ -136,11 +136,20 @@ impl<M,A> Learnener<M,A>
                             _ => (),
                         }
                     },
-                    Ok(None) => {},
+                    // read() returns None only at EOF (an empty line arrives as Some("")), so no further
+                    // command can come. stop the listener but keep learning running, which is what makes
+                    // `stdin < /dev/null` work under nohup without spinning a core here forever.
+                    Ok(None) => {
+                        break;
+                    },
                     Err(ref e) => {
                         let _ = on_error_handler.lock().map(|h| h.call(e));
 
                         notify_quit.store(true,Ordering::Release);
+
+                        // keep the failsafe (stop learning when the control channel is lost), but stop reading
+                        // afterwards. otherwise a broken stdin would fail again immediately and spam the log forever.
+                        break;
                     }
                 }
             }

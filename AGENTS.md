@@ -70,6 +70,19 @@ README / PR.md は紹介文で手順は書かれていない。
 - CI・rustfmt 設定は無い。既存の密な where 句スタイル（1条件1行）を維持し、無関係な整形はしない。
   コメントは英語、ユーザー向け文字列（`ApplicationError` のメッセージや `println!` 出力）は日本語に書く。
 
+## To Do（対応済み・学習機での検証待ち）
+
+- **`learning.rs::start_read_stdinput_thread` に break を追加**（2026-12-19 実装済み・`cargo check --all-targets` 通過）。
+  `Ok(None)` は quit なしで break、`Err` は notify_quit=true 後に break。学習機で再ビルドし、
+  log.txt が肥大しないこと・`</dev/null` でコアが空回りしないことを確認したら本項目を削除すること。
+- 経緯（2026-12-18 実害確認）: stdin が壊れた状態では `Err` を返し続けて `logs/log.txt` が無限に肥大していた。
+  `</dev/null` 時は `Ok(None)` の空ループで CPU コア1個を学習終了まで回し続ける。
+  - 修正方針（2026-12-18 合意・確定）: `Err` は notify_quit=true を立てた**後**に break、`Ok(None)` は quit させずに break でスレッドを終了させる。
+    なお `USIStdInputReader::read()` の `Ok(None)` は EOF（`read_line` が0バイトを返した場合）のみで発生し、空行は `Some("")` で届くことは
+    `../USIAgent/src/input.rs` で確認済み。よって None 時の break は「コマンド受信待受けの終了」であり学習継続には影響しない。
+  - **`notify_quit=true` の挙動自体は意図的なフェイルセーフなので変更しないこと**（制御チャネル喪失時に学習を止める仕様）。
+  - nohup 運用は当面 `< /dev/null`（fd0=/dev/null）で回避済み。この運用を変えない限り即終了問題は再発しない。
+
 ## このマシンの環境
 
 - `git` が PATH に無い → `& "C:\Program Files\Git\bin\git.exe" -C F:\source\Rust\tiger …` で呼ぶ。
