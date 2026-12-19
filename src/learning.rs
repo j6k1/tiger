@@ -276,6 +276,9 @@ impl<M,A> Learnener<M,A>
                 .sfen_size(item_size)
                 .send_buffer_size(10);
 
+            let mut loss_current_epoch_total = 0.0f32;
+            let mut processed_batch_count_per_epoch = 0usize;
+
             if let Some(ref checkpoint) = checkpoint {
                 if resume {
                     dataloader_builder = dataloader_builder
@@ -305,7 +308,14 @@ impl<M,A> Learnener<M,A>
                 loss_total += loss;
                 processed_batch_count += 1;
 
-                println!("loss: {}, error_total: {}", loss, loss_total / processed_batch_count as f32);
+                loss_current_epoch_total += loss;
+                processed_batch_count_per_epoch += 1;
+
+                println!("loss: {}, error_total: {}, current_epoch_error_total {}",
+                         loss,
+                         loss_total / processed_batch_count as f32,
+                         loss_current_epoch_total / processed_batch_count_per_epoch as f32
+                );
 
                 loss_logger.write_all((loss_total / processed_batch_count as f32).to_string().as_bytes())?;
                 loss_logger.write_all(b"\n")?;
