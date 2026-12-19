@@ -65,12 +65,12 @@ impl<P,I,A,OP,const NI:usize,const NO:usize> QuantizedFeatureTransformLayer<P,I,
              PreTrain,
           I: Debug + Send + Sync,
           A: CudaAllocator,
-          OP: Optimizer<f32,DeviceGpu<A>>,
+          OP: Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>,
           DeviceGpu<A>: Device<f32> + 'static,
           CudaPtr<f32,A>: WriteMemory<f32>,
           CudaPtr<i16,A>: WriteMemory<i16> {
     #[inline]
-    pub fn new<UI,BI,OB: OptimizerBuilder<f32,DeviceGpu<A>,Output=OP>>(parent:P,device:&DeviceGpu<A>,ui: UI, bi: BI, b:&OB)
+    pub fn new<UI,BI,OB: OptimizerBuilder<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer,Output=OP>>(parent:P,device:&DeviceGpu<A>,ui: UI, bi: BI, b:&OB)
         -> Result<QuantizedFeatureTransformLayer<P,I,CudaTensor2dPtr<f32,A,NI,NO>,CudaTensor1dPtr<f32,A,NO>,CudaTensor2dPtr<i16,A,NI,NO>,CudaTensor1dPtr<i16,A,NO>,DeviceGpu<A>,OP,NI,NO>, LayerInstantiationError>
         where UI: FnMut() -> f32,
               BI: FnMut() -> f32 {
@@ -138,7 +138,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> PreTrainBase for Quantize
           QC: 'static,
           QB: 'static,
           D: Device<f32> + DeviceFeatureTransform<i8,QC,QB,NI,NO>,
-          OP: Optimizer<f32,D>,
+          OP: Optimizer<f32,D,D::Optimizer>,
           [(); NO * 2]: {
     type PreOutput = <D as DeviceFeatureTransformEvaluation<i8,QC,QB,NI,NO>>::Output;
     type OutStack = Cons<<P as PreTrainBase>::OutStack,<D as DeviceFeatureTransformEvaluation<i8,QC,QB,NI,NO>>::Output>;
@@ -153,7 +153,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> PreTrain for QuantizedFea
           QB: 'static,
           D: Device<f32> + DeviceFeatureTransform<i8,QC,QB,NI,NO> + 'static,
           I: Debug + Send + Sync + 'static,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           [(); NO * 2]: {
 
     #[inline]
@@ -178,7 +178,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> BackwardBase for Quantize
           QB: 'static,
           D: Device<f32> + DeviceFeatureTransform<i8,QC,QB,NI,NO> + DeviceFeatureTransformEvaluation<f32,C,B,NI,NO> + 'static,
           I: Debug + Send + Sync + 'static,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           Self:UpdateWeight,
           [(); NO * 2]: {
     type LossInputScalar = f32;
@@ -193,7 +193,7 @@ impl<P,I,A,OP,const NI:usize,const NO:usize> BackwardAll<f32>
              BackwardBase<LossInputScalar=(), LossInput=()> + BackwardAll<()> + 'static,
           I: Debug + Send + Sync + 'static,
           A: CudaAllocator + Clone,
-          OP: Optimizer<f32,DeviceGpu<A>> + 'static,
+          OP: Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer> + 'static,
           DeviceGpu<A>: Device<f32> + DeviceFeatureTransform<i8,CudaTensor2dPtr<i16,A,NI,NO>,CudaTensor1dPtr<i16,A,NO>,NI,NO> +
                           DeviceFeatureTransform<f32,CudaTensor2dPtr<f32,A,NI,NO>,CudaTensor1dPtr<f32,A,NO>,NI,NO> + 'static,
           CudaPtr<f32,A>: ReadMemory<f32> + WriteMemory<f32>,
@@ -203,10 +203,10 @@ impl<P,I,A,OP,const NI:usize,const NO:usize> BackwardAll<f32>
           for<'a> ReduceMax::<'a,A>: Kernel<Args=ReduceMaxArgs<'a,A>>,
           CudaTensor1dPtr<f32,A,NO>: ReadMemory<f32>,
           CudaTensor2dPtr<f32,A,NI,NO>: ReadMemory<f32>,
-          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>>>::InternalType: From<&'a CudaTensor1dPtr<f32,A,NO>>,
-          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>>>::InternalType: From<&'a CudaTensor2dPtr<f32,A,NI,NO>>,
-          for<'a> <OP as Optimizer<f32,DeviceGpu<A>>>::InternalUpdateType<'a>: From<&'a mut CudaTensor1dPtr<f32,A,NO>>,
-          for<'a> <OP as Optimizer<f32,DeviceGpu<A>>>::InternalUpdateType<'a>: From<&'a mut CudaTensor2dPtr<f32,A,NI,NO>>,
+          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalType: From<&'a CudaTensor1dPtr<f32,A,NO>>,
+          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalType: From<&'a CudaTensor2dPtr<f32,A,NI,NO>>,
+          for<'a> <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalUpdateType<'a>: From<&'a mut CudaTensor1dPtr<f32,A,NO>>,
+          for<'a> <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalUpdateType<'a>: From<&'a mut CudaTensor2dPtr<f32,A,NI,NO>>,
           [(); NO * 2]: {
     type LossOutput = ();
 
@@ -235,7 +235,7 @@ impl<P,I,A,OP,const NI:usize,const NO:usize> UpdateWeight
     where P: ForwardAll<Input=I,Output=HalfKP<NI>> + UpdateWeight + 'static,
           I: Debug + Send + Sync + 'static,
           A: CudaAllocator + Clone,
-          OP: Optimizer<f32,DeviceGpu<A>> + 'static,
+          OP: Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer> + 'static,
           DeviceGpu<A>: Device<f32> +
                           DeviceBatchAveraging<CudaTensor2dPtr<f32,A,NI,NO>,f32> +
                           DeviceBatchAveraging<CudaTensor1dPtr<f32,A,NO>,f32> +
@@ -245,10 +245,10 @@ impl<P,I,A,OP,const NI:usize,const NO:usize> UpdateWeight
           for<'a> FeatureTransformQuantizingWeights::<'a,A,NI,NO>: Kernel<Args=FeatureTransformQuantizingWeightsArgs<'a,A,NI,NO>>,
           for<'a> FeatureTransformOutputMaxEstimation::<'a,A,NI,NO>: Kernel<Args=FeatureTransformOutputMaxEstimationArgs<'a,A,NI,NO>>,
           for<'a> ReduceMax::<'a,A>: Kernel<Args=ReduceMaxArgs<'a,A>>,
-          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>>>::InternalType: From<&'a CudaTensor1dPtr<f32,A,NO>>,
-          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>>>::InternalType: From<&'a CudaTensor2dPtr<f32,A,NI,NO>>,
-          for<'a> <OP as Optimizer<f32,DeviceGpu<A>>>::InternalUpdateType<'a>: From<&'a mut CudaTensor1dPtr<f32,A,NO>>,
-          for<'a> <OP as Optimizer<f32,DeviceGpu<A>>>::InternalUpdateType<'a>: From<&'a mut CudaTensor2dPtr<f32,A,NI,NO>>,
+          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalType: From<&'a CudaTensor1dPtr<f32,A,NO>>,
+          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalType: From<&'a CudaTensor2dPtr<f32,A,NI,NO>>,
+          for<'a> <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalUpdateType<'a>: From<&'a mut CudaTensor1dPtr<f32,A,NO>>,
+          for<'a> <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalUpdateType<'a>: From<&'a mut CudaTensor2dPtr<f32,A,NI,NO>>,
           [(); NO * 2]: {
     type GradientStack = Cons<<P as UpdateWeight>::GradientStack,(CudaTensor2dPtr<f32,A,NI,NO>,CudaTensor1dPtr<f32,A,NO>)>;
 
@@ -289,7 +289,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> BatchForwardBase for Quan
           QB: 'static,
           D: Device<f32> + DeviceFeatureTransform<i8,QC,QB,NI,NO>,
           I: Debug + Send + Sync + 'static + BatchDataType,
-          OP: Optimizer<f32,D>,
+          OP: Optimizer<f32,D,D::Optimizer>,
           <I as BatchDataType>::Type: Debug + BatchSize,
           [(); NO * 2]: {
     type BatchInput = <I as BatchDataType>::Type;
@@ -307,7 +307,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> BatchForward for Quantize
           QB: 'static,
           D: Device<f32> + DeviceFeatureTransform<i8,QC,QB,NI,NO> + 'static,
           I: Debug + Send + Sync + 'static + BatchDataType,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           <I as BatchDataType>::Type: Debug + BatchSize,
           [(); NO * 2]: {
     #[inline]
@@ -329,7 +329,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> BatchPreTrainBase for Qua
           QB: 'static,
           D: Device<f32> + DeviceFeatureTransform<i8,QC,QB,NI,NO> + 'static,
           I: Debug + Send + Sync + 'static + BatchDataType,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           <I as BatchDataType>::Type: Debug + BatchSize,
           [(); NO * 2]: {
     type BatchPreOutput = <D as DeviceFeatureTransform<i8,QC,QB,NI,NO>>::BatchOutput;
@@ -348,7 +348,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> BatchPreTrain for Quantiz
           QB: 'static,
           D: Device<f32> + DeviceFeatureTransform<i8,QC,QB,NI,NO> + 'static,
           I: Debug + Send + Sync + 'static + BatchDataType,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           <I as BatchDataType>::Type: Debug + BatchSize,
           [(); NO * 2]:,
           Self: PreTrain {
@@ -377,7 +377,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> BatchBackwardBase for Qua
           QB: 'static,
           D: Device<f32> + DeviceFeatureTransform<i8,QC,QB,NI,NO> + DeviceFeatureTransform<f32,C,B,NI,NO> + 'static,
           I: Debug + Send + Sync + 'static + BatchDataType,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           <I as BatchDataType>::Type: Debug + BatchSize,
           Self: UpdateWeight,
           [(); NO * 2]: {
@@ -399,7 +399,7 @@ impl<P,I,A,OP,const NI:usize,const NO:usize> BatchBackward<f32>
                           DeviceBatchAveraging<CudaTensor1dPtr<f32,A,NO>,f32> + 'static,
           I: Debug + Send + Sync + 'static + BatchDataType,
           A: CudaAllocator + Clone,
-          OP: Optimizer<f32,DeviceGpu<A>> + 'static,
+          OP: Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer> + 'static,
           <I as BatchDataType>::Type: Debug + BatchSize,
           CudaPtr<f32,A>: ReadMemory<f32> + WriteMemory<f32>,
           CudaPtr<FeatureTransformOutputMaxEstimationGroup,A>: WriteMemory<FeatureTransformOutputMaxEstimationGroup>,
@@ -408,10 +408,10 @@ impl<P,I,A,OP,const NI:usize,const NO:usize> BatchBackward<f32>
           for<'a> ReduceMax::<'a,A>: Kernel<Args=ReduceMaxArgs<'a,A>>,
           CudaTensor1dPtr<f32,A,NO>: ReadMemory<f32>,
           CudaTensor2dPtr<f32,A,NI,NO>: ReadMemory<f32>,
-          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>>>::InternalType: From<&'a CudaTensor1dPtr<f32,A,NO>>,
-          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>>>::InternalType: From<&'a CudaTensor2dPtr<f32,A,NI,NO>>,
-          for<'a> <OP as Optimizer<f32,DeviceGpu<A>>>::InternalUpdateType<'a>: From<&'a mut CudaTensor1dPtr<f32,A,NO>>,
-          for<'a> <OP as Optimizer<f32,DeviceGpu<A>>>::InternalUpdateType<'a>: From<&'a mut CudaTensor2dPtr<f32,A,NI,NO>>,
+          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalType: From<&'a CudaTensor1dPtr<f32,A,NO>>,
+          for<'a> &'a <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalType: From<&'a CudaTensor2dPtr<f32,A,NI,NO>>,
+          for<'a> <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalUpdateType<'a>: From<&'a mut CudaTensor1dPtr<f32,A,NO>>,
+          for<'a> <OP as Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>>::InternalUpdateType<'a>: From<&'a mut CudaTensor2dPtr<f32,A,NI,NO>>,
           [(); NO * 2]: {
 
     #[inline]
@@ -438,7 +438,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> OnStep for QuantizedFeatu
     where P: ForwardAll<Input=I,Output=HalfKP<NI>> + OnStep,
           I: Debug + Send + Sync,
           D: Device<f32> + 'static,
-          OP: Optimizer<f32,D> {
+          OP: Optimizer<f32,D,D::Optimizer> {
     fn on_step(&mut self, step: usize) -> Result<(), TrainingError> {
         self.unit_optimizer.on_step(step)?;
         self.bias_optimizer.on_step(step)?;
@@ -461,7 +461,7 @@ impl<T,P,I,A,OP,const NI:usize,const NO:usize> PersistProgress<T,Linear>
              BackwardBase<LossInputScalar=(), LossInput=()> + BackwardAll<()> + PreTrain,
           I: Debug + Send + Sync,
           A: CudaAllocator,
-          OP: Optimizer<f32,DeviceGpu<A>> + Persistence<T,Linear> + 'static,
+          OP: Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer> + Persistence<T,Linear> + 'static,
           DeviceGpu<A>: Device<f32>,
           CudaPtr<f32,A>: ReadMemory<f32> + WriteMemory<f32> {
     fn load_progress(&mut self, persistence: &mut T) -> Result<(), TrainingError> {
@@ -490,7 +490,7 @@ impl<T,P,I,A,OP,const NI:usize,const NO:usize> Persistence<T,Linear>
           P: ForwardAll<Input=I,Output=HalfKP<NI>> + Persistence<T,Linear>,
           I: Debug + Send + Sync,
           A: CudaAllocator + Clone,
-          OP: Optimizer<f32,DeviceGpu<A>> + 'static,
+          OP: Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer> + 'static,
           DeviceGpu<A>: Device<f32> +
                          DeviceQuantizedFeatureTransform<CudaTensor2dPtr<f32,A,NI,NO>,CudaTensor1dPtr<f32,A,NO>,NI,NO,QUnits=CudaTensor2dPtr<i16,A,NI,NO>,QBias=CudaTensor1dPtr<i16,A,NO>>,
           CudaPtr<f32,A>: ReadMemory<f32> + WriteMemory<f32>,
@@ -604,7 +604,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> BridgeBase
           QC: 'static,
           QB: 'static,
           I: Debug + Send + Sync + 'static,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           D: Device<f32> +
              DeviceFeatureTransformEvaluation<i8,QC,QB,NI,NO> +
              DeviceFeatureTransformEvaluation<f32,C,B,NI,NO> + 'static,
@@ -627,7 +627,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> Bridge
           QC: 'static,
           QB: 'static,
           I: Debug + Send + Sync + 'static,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           D: Device<f32> +
              DeviceFeatureTransformEvaluation<i8,QC,QB,NI,NO> +
              DeviceFeatureTransformEvaluation<f32,C,B,NI,NO> +
@@ -658,7 +658,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> BridgeRepr
           QC: 'static,
           QB: 'static,
           I: Debug + Send + Sync + 'static,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           D: Device<f32> +
              DeviceFeatureTransformEvaluation<i8,QC,QB,NI,NO> +
              DeviceFeatureTransformEvaluation<f32,C,B,NI,NO> +
@@ -692,7 +692,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> BatchBridge
           QB: 'static,
           I: Debug + Send + Sync + 'static + BatchDataType,
           <I as BatchDataType>::Type: Debug + BatchSize + 'static,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           D: Device<f32> +
              DeviceFeatureTransform<i8,QC,QB,NI,NO> +
              DeviceFeatureTransformEvaluation<i8,QC,QB,NI,NO> +
@@ -723,7 +723,7 @@ impl<P,I,C,B,QC,QB,D,OP,const NI:usize,const NO:usize> BatchBridgeRepr
           QC: 'static,
           QB: 'static,
           I: Debug + Send + Sync + 'static,
-          OP: Optimizer<f32,D> + 'static,
+          OP: Optimizer<f32,D,D::Optimizer> + 'static,
           D: Device<f32> +
              DeviceFeatureTransformEvaluation<i8,QC,QB,NI,NO> +
              DeviceFeatureTransformEvaluation<f32,C,B,NI,NO> +
@@ -746,7 +746,7 @@ pub trait QuantizedFeatureTransformLayerInstantiation<P,I,C,B,QC,QB,D,OP,const N
     where P: ForwardAll<Input=I,Output=HalfKP<NI>>,
           I: Debug + Send + Sync,
           D: Device<f32>,
-          OP: Optimizer<f32,D>,
+          OP: Optimizer<f32,D,D::Optimizer>,
           [(); NO * 2]: {
     /// Create an instance of QuantizedFeatureTransformLayer
     /// # Arguments
@@ -760,7 +760,7 @@ pub trait QuantizedFeatureTransformLayerInstantiation<P,I,C,B,QC,QB,D,OP,const N
     ///
     /// This function may return the following errors
     /// * [`LayerInstantiationError`]
-    fn instantiation<OB: OptimizerBuilder<f32,D,Output=OP>>(parent:P,device:&D,ui: impl FnMut() -> f32, bi: impl FnMut() -> f32, b: &OB)
+    fn instantiation<OB: OptimizerBuilder<f32,D,D::Optimizer,Output=OP>>(parent:P,device:&D,ui: impl FnMut() -> f32, bi: impl FnMut() -> f32, b: &OB)
         -> Result<QuantizedFeatureTransformLayer<P,I,C,B,QC,QB,D,OP,NI,NO>,LayerInstantiationError>;
 }
 
@@ -782,12 +782,12 @@ impl<P,I,A,OP,const NI:usize,const NO:usize> QuantizedFeatureTransformLayerInsta
              PreTrainBase<PreOutput=HalfKP<NI>> + PreTrain,
           I: Debug + Send + Sync,
           A: CudaAllocator,
-          OP: Optimizer<f32,DeviceGpu<A>>,
+          OP: Optimizer<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer>,
           DeviceGpu<A>: Device<f32>,
           CudaPtr<f32,A>: WriteMemory<f32>,
           CudaPtr<i16,A>: WriteMemory<i16>,
           [(); NO * 2]: {
-    fn instantiation<OB: OptimizerBuilder<f32,DeviceGpu<A>,Output=OP>>(parent:P,device:&DeviceGpu<A>,ui: impl FnMut() -> f32, bi: impl FnMut() -> f32, b: &OB)
+    fn instantiation<OB: OptimizerBuilder<f32,DeviceGpu<A>,<DeviceGpu<A> as Device<f32>>::Optimizer,Output=OP>>(parent:P,device:&DeviceGpu<A>,ui: impl FnMut() -> f32, bi: impl FnMut() -> f32, b: &OB)
         -> Result<QuantizedFeatureTransformLayer<P,I,CudaTensor2dPtr<f32,A,NI,NO>,CudaTensor1dPtr<f32,A,NO>,CudaTensor2dPtr<i16,A,NI,NO>,CudaTensor1dPtr<i16,A,NO>,DeviceGpu<A>,OP,NI,NO>,LayerInstantiationError> {
         QuantizedFeatureTransformLayer::<_,_,CudaTensor2dPtr<f32,A,NI,NO>,CudaTensor1dPtr<f32,A,NO>,CudaTensor2dPtr<i16,A,NI,NO>,CudaTensor1dPtr<i16,A,NO>,DeviceGpu<A>,_,NI,NO>::new(parent, device, ui, bi, b)
     }
@@ -812,8 +812,8 @@ impl<const NI:usize,const NO:usize> QuantizedFeatureTransformLayerBuilder<NI,NO>
                  PreTrainBase<PreOutput=HalfKP<NI>> + PreTrain,
               I: Debug + Send + Sync + BatchDataType,
               D: Device<f32> + 'static,
-              OP: Optimizer<f32,D> + 'static,
-              OB: OptimizerBuilder<f32,D,Output=OP>,
+              OP: Optimizer<f32,D,D::Optimizer> + 'static,
+              OB: OptimizerBuilder<f32,D,D::Optimizer,Output=OP>,
               <I as BatchDataType>::Type: Debug + BatchSize,
               QuantizedFeatureTransformLayer<P,I,C,B,QC,QB,D,OP,NI,NO>: QuantizedFeatureTransformLayerInstantiation<P,I,C,B,QC,QB,D,OP,NI,NO>,
               [(); NO * 2]: {
