@@ -311,7 +311,7 @@ impl<M,A> Learnener<M,A>
                 loss_current_epoch_total += loss;
                 processed_batch_count_per_epoch += 1;
 
-                println!("loss: {}, error_total: {}, current_epoch_error_total {}",
+                println!("loss: {}, error_total: {}, current_error_total {}",
                          loss,
                          loss_total / processed_batch_count as f32,
                          loss_current_epoch_total / processed_batch_count_per_epoch as f32
