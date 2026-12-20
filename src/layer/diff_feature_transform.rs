@@ -163,7 +163,6 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> PartialForward for DiffFeat
                      DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> +
                      DeviceDiffFeatureTransform<U,DI,C,B,NI,NO> + 'static,
           [(); NO * 2]: {
-    type PartialInput = <D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output;
     type PartialOutput = <D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output;
     type DiffInput = DI;
 
@@ -173,7 +172,7 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> PartialForward for DiffFeat
         Ok(self.device.forward_feature_transform(&self.bias,&self.units,(&r).into())?)
     }
 
-    fn partial_forward_by_diff(&self, input: Self::DiffInput, partial_inpput: &Self::PartialInput) -> Result<Self::PartialOutput, EvaluateError> {
+    fn partial_forward_by_diff(&self, input: Self::DiffInput, partial_inpput: &Self::PartialOutput) -> Result<Self::PartialOutput, EvaluateError> {
         Ok(self.device.forward_diff_feature_transform(&self.bias,&self.units,&input,partial_inpput)?)
     }
 }
@@ -192,7 +191,7 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> ForwardDiff for DiffFeature
                      DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> + 'static,
           Self: ForwardAll<Input=<P as ForwardAll>::Output,Output=<D as DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO>>::ScaledOutput>,
           [(); NO * 2]: {
-    fn forward_diff(&self, input: Self::DiffInput, partial_input: &Self::PartialInput) -> Result<Self::Output, EvaluateError> {
+    fn forward_diff(&self, input: Self::DiffInput, partial_input: &Self::PartialOutput) -> Result<Self::Output, EvaluateError> {
         let r = self.device.forward_diff_feature_transform(&self.bias,&self.units,&input,partial_input)?;
 
         Ok(self.device.forward_feature_transform_scaling(self.shift,&r)?)
@@ -211,11 +210,11 @@ impl<U,W,P,I,DI,C,B,D,const NI:usize,const NO:usize> ContinueForward for DiffFea
                  DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO> +
                  DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO> +
                  DeviceDiffFeatureTransform<U,DI,C,B,NI,NO> + 'static,
-      Self: PartialForward<PartialInput=<D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output,PartialOutput=<D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output>,
+      Self: PartialForward<PartialOutput=<D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output>,
       <D as DeviceFeatureTransformPartialEvaluation<U,C,B,NI,NO>>::Output: Clone,
       Self: ForwardAll<Input=<P as ForwardAll>::Output,Output=<D as DeviceFeatureTransformEvaluationScaling<U,C,B,NI,NO>>::ScaledOutput>,
       [(); NO * 2]: {
-    fn continue_forward(&self, input: &Self::PartialInput) -> Result<Self::Output, EvaluateError> {
+    fn continue_forward(&self, input: &Self::PartialOutput) -> Result<Self::Output, EvaluateError> {
         Ok(self.device.forward_feature_transform_scaling(self.shift,input)?)
     }
 }
