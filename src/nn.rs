@@ -24,8 +24,8 @@ use nncombinator::arr::{Arr};
 use nncombinator::device::{Device, DeviceCpu, DeviceSimd};
 use nncombinator::layer::{AddLayer, BatchDataType, BatchForwardBase, BatchSize, BatchTrain, ContinueForward, ForwardAll, OutputTensorScalar, PartialForward, PersistProgress, Step, TryAddLayer, Quantization};
 #[cfg(feature = "cuda")]
-use nncombinator::layer::input::{InputLayer};
-use nncombinator::layer::input::{DiffInputLayer};
+use nncombinator::layer::input::{InputLayerBuilder};
+use nncombinator::layer::input::{DiffInputLayerBuilder};
 use nncombinator::layer::output::LinearOutputLayer;
 #[cfg(feature = "cuda")]
 use nncombinator::layer::linear::{QuantizedLinearLayerBuilder};
@@ -166,7 +166,7 @@ impl EvalutorCreator {
                                 ContinueForward + OutputTensorScalar<Scalar=f32> + Send + Sync + 'static>, ApplicationError> {
         let device = DeviceCpu::new()?;
         let device_simd = DeviceSimd::new(AutoSelect::new()?)?;
-        let net: DiffInputLayer<i8, HalfKP<FEATURES_NUM>, HalfKPDiff<SignInt<i16>>, Arr<i8,{256*2}>, (), _> = DiffInputLayer::new(&device_simd);
+        let net = DiffInputLayerBuilder::<i8, HalfKP<FEATURES_NUM>, HalfKPDiff<SignInt<i16>>, Arr<i8,{256*2}>>::new().build::<(),_>(&device_simd)?;
 
         let mut nn = net.try_add_layer(|l| {
             DiffFeatureTransformLayerBuilder::<FEATURES_NUM,256>::new().build(l, &device_simd)
@@ -551,7 +551,7 @@ impl TrainerCreator {
                                          total_steps,config.eta_min.unwrap_or(0.00001)))
             ).weight_decay(1e-6);
 
-        let net: InputLayer<i8, HalfKP<FEATURES_NUM>, (), _> = InputLayer::new(&device);
+        let net = InputLayerBuilder::<i8, HalfKP<FEATURES_NUM>>::new().build(&device)?;
 
         let mut nn = net.try_add_layer(|l| {
             QuantizedFeatureTransformLayerBuilder::<FEATURES_NUM,256>::new().build(l,&device,
