@@ -265,6 +265,9 @@ impl<M,A> Learnener<M,A>
         let mut loss_total = 0.0f32;
         let mut processed_batch_count = 0usize;
 
+        let mut loss_current_epoch_total = 0.0f32;
+        let mut processed_batch_count_per_epoch = 0usize;
+
         'epochs: while epoch_count < maxepoch && notify_quit.load(Ordering::Acquire) == false {
             let mut dataloader_builder = DataLoaderBuilder::new(Path::new(&kifudir)
                 .join("training"))
@@ -275,9 +278,6 @@ impl<M,A> Learnener<M,A>
                 .read_sfen_size(learn_sfen_read_size)
                 .sfen_size(item_size)
                 .send_buffer_size(10);
-
-            let mut loss_current_epoch_total = 0.0f32;
-            let mut processed_batch_count_per_epoch = 0usize;
 
             if let Some(ref checkpoint) = checkpoint {
                 if resume {
@@ -332,6 +332,9 @@ impl<M,A> Learnener<M,A>
                         evalutor.nn.step()?;
                         println!("epoch: {}", epoch_count);
 
+                        loss_current_epoch_total = 0.0f32;
+                        processed_batch_count_per_epoch = 0usize;
+
                         if epoch_count >= maxepoch {
                             break 'epochs;
                         }
@@ -359,6 +362,9 @@ impl<M,A> Learnener<M,A>
                 epoch_count += 1;
                 evalutor.nn.step()?;
                 println!("epoch: {}", epoch_count);
+
+                loss_current_epoch_total = 0.0f32;
+                processed_batch_count_per_epoch = 0usize;
             }
         }
 
