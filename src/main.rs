@@ -87,6 +87,7 @@ pub struct Config {
     pub start_factor:Option<f32>,
     pub save_batch_count:Option<usize>,
     pub learning_rate:Option<f32>,
+    pub weight_decay:Option<f32>,
     pub eval_test_max_threads:Option<usize>,
     pub verbose:Option<bool>,
 }
