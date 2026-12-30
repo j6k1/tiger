@@ -27,8 +27,9 @@ use crate::nn::{Trainer, FEATURES_NUM, LF};
 
 #[derive(Debug,Deserialize,Serialize)]
 pub struct CheckPoint {
-    filename:String,
-    item:usize
+    filename: String,
+    item: usize,
+    epoch_count: usize
 }
 pub struct CheckPointReader {
     reader:BufReader<File>
@@ -260,7 +261,7 @@ impl<M,A> Learnener<M,A>
 
         let mut loss_logger = BufWriter::new(OpenOptions::new().append(true).create(true).open("logs/loss.log")?);
 
-        let mut epoch_count = 0;
+        let mut epoch_count = checkpoint.as_ref().map(|c| c.epoch_count).unwrap_or(0);
 
         let mut loss_total = 0.0f32;
         let mut processed_batch_count = 0usize;
@@ -345,6 +346,7 @@ impl<M,A> Learnener<M,A>
                           &checkpoint_path,
                           current_filename.as_str(),
                           current_items,
+                          epoch_count,
                           pending_count >= save_batch_count,
                           &mut pending_count)?;
             }
@@ -353,6 +355,7 @@ impl<M,A> Learnener<M,A>
                       &checkpoint_path,
                       current_filename.as_str(),
                       current_items,
+                      epoch_count,
                       pending_count >= save_batch_count,
                       &mut pending_count)?;
 
@@ -377,6 +380,7 @@ impl<M,A> Learnener<M,A>
             checkpoint_path: &PathBuf,
             current_filename: &str,
             current_item: usize,
+            epoch_count: usize,
             cond: bool,
             pending_count: &mut usize)
             -> Result<(), ApplicationError> {
@@ -390,7 +394,8 @@ impl<M,A> Learnener<M,A>
 
             checkpoint_writer.save(&CheckPoint {
                 filename: current_filename.to_string(),
-                item: current_item
+                item: current_item,
+                epoch_count: epoch_count,
             })?;
             *pending_count = 0;
         }
