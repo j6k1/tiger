@@ -96,6 +96,8 @@ impl FromOption for String {
         }
     }
 }
+pub const DEFAULT_EVAL_SCALE:u32 = 2600;
+
 pub struct Tiger<M>
     where for<'a> M: ForwardAll<Input=HalfKP<FEATURES_NUM>, Output=Arr<f32,1>> +
                      Send + Sync + OutputTensorScalar<Scalar=f32> +
@@ -112,6 +114,7 @@ pub struct Tiger<M>
     threatmate_depth:u32,
     max_nodes:Option<u64>,
     max_threads:u32,
+    eval_scale:u32,
     turn_limit:Option<u32>,
     timelimit_margin:u64,
     gives_check_us:bool,
@@ -147,6 +150,7 @@ impl<M> Tiger<M>
             threatmate_depth:THREATMATE_DEPTH,
             max_nodes:None,
             max_threads:MAX_THREADS,
+            eval_scale:DEFAULT_EVAL_SCALE,
             turn_limit:None,
             timelimit_margin:TIMELIMIT_MARGIN,
             gives_check_us:false,
@@ -340,6 +344,7 @@ impl<M> USIPlayer<ApplicationError> for Tiger<M>
         kinds.insert(String::from("USI_Hash"),SysEventOptionKind::Num);
         kinds.insert(String::from("USI_Ponder"),SysEventOptionKind::Bool);
         kinds.insert(String::from("Threads"),SysEventOptionKind::Num);
+        kinds.insert(String::from("EVAL_SCALE"),SysEventOptionKind::Num);
         kinds.insert(String::from("BaseDepth"),SysEventOptionKind::Num);
         kinds.insert(String::from("QSearchMaxDepth"),SysEventOptionKind::Num);
         kinds.insert(String::from("ThreatmateDepth"),SysEventOptionKind::Num);
@@ -382,6 +387,7 @@ impl<M> USIPlayer<ApplicationError> for Tiger<M>
         options.insert(String::from("ThreatmateDepth"),UsiOptType::Spin(0,100,Some(THREATMATE_DEPTH as i64)));
         options.insert(String::from("MaxNodes"),UsiOptType::Spin(0,i64::MAX,Some(0)));
         options.insert(String::from("Threads"),UsiOptType::Spin(1,1024,Some(MAX_THREADS as i64)));
+        options.insert(String::from("EVAL_SCALE"),UsiOptType::Spin(1,100000,Some(DEFAULT_EVAL_SCALE as i64)));
         options.insert(String::from("TurnLimit"),UsiOptType::Spin(1,3600000,Some(TURN_LIMIT as i64)));
         options.insert(String::from("TIMELIMIT_MARGIN"),UsiOptType::Spin(0,60000,Some(TIMELIMIT_MARGIN as i64)));
         options.insert(String::from("ModelFile"),UsiOptType::Combo(Some(String::from("nn.bin")),paths));
@@ -438,6 +444,9 @@ impl<M> USIPlayer<ApplicationError> for Tiger<M>
             },
             "Threads" => {
                 self.max_threads = u32::from_option(value).unwrap_or(MAX_THREADS);
+            },
+            "EVAL_SCALE" => {
+                self.eval_scale = u32::from_option(value).unwrap_or(DEFAULT_EVAL_SCALE);
             },
             "TurnLimit" => {
                 self.turn_limit = u32::from_option(value);
@@ -561,6 +570,7 @@ impl<M> USIPlayer<ApplicationError> for Tiger<M>
                 self.threatmate_depth,
                 self.max_nodes.clone(),
                 self.max_threads,
+                self.eval_scale,
                 HashSet::new(),
                 &transposition_table
             );
@@ -603,6 +613,7 @@ impl<M> USIPlayer<ApplicationError> for Tiger<M>
                 self.threatmate_depth,
                 self.max_nodes.clone(),
                 self.max_threads,
+                self.eval_scale,
                 HashSet::new(),
                 &transposition_table
             );

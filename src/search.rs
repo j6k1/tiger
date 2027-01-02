@@ -99,6 +99,7 @@ pub struct Environment<L,S> where L: Logger, S: InfoSender {
     pub threatmate_depth:u32,
     pub max_nodes:Option<u64>,
     pub max_threads:u32,
+    pub eval_scale:u32,
     pub abort:Arc<AtomicBool>,
     pub stop:Arc<AtomicBool>,
     pub quited:Arc<AtomicBool>,
@@ -125,6 +126,7 @@ impl<L,S> Clone for Environment<L,S> where L: Logger, S: InfoSender {
             threatmate_depth:self.threatmate_depth,
             max_nodes:self.max_nodes.clone(),
             max_threads:self.max_threads,
+            eval_scale:self.eval_scale,
             abort:Arc::clone(&self.abort),
             stop:Arc::clone(&self.stop),
             quited:Arc::clone(&self.quited),
@@ -178,6 +180,7 @@ impl<L,S> Environment<L,S> where L: Logger, S: InfoSender {
                threatmate_depth:u32,
                max_nodes:Option<u64>,
                max_threads:u32,
+               eval_scale:u32,
                history:HashSet<(Teban,u64,u64)>,
                transposition_table: &Arc<TT<u64,TTScore,{1 << 20},4>>
     ) -> Environment<L,S> {
@@ -201,6 +204,7 @@ impl<L,S> Environment<L,S> where L: Logger, S: InfoSender {
             threatmate_depth:threatmate_depth,
             max_nodes:max_nodes,
             max_threads:max_threads,
+            eval_scale:eval_scale,
             abort:abort,
             stop:stop,
             quited:quited,
@@ -567,14 +571,14 @@ pub trait Search<L,S,M>: SendInfo<L,S,M>
         event_dispatcher.dispatch_events(&self,&env.event_queue)?;
 
         if env.lazy_abort.load(Ordering::Acquire) {
-            let score = Score::Value(evalutor.evalute(&self_partial_output)?);
+            let score = Score::Value(evalutor.evalute(&self_partial_output,env.eval_scale)?);
             return Ok(score);
         }
 
         if env.abort.load(Ordering::Acquire) || env.stop.load(Ordering::Acquire) ||
             env.qsearch_max_depth.map(|d| depth >= d as usize).unwrap_or(false) ||
             self.timelimit_reached(env)? || history.contains(&(teban,mk,sk)) {
-            let score = Score::Value(evalutor.evalute(&self_partial_output)?);
+            let score = Score::Value(evalutor.evalute(&self_partial_output,env.eval_scale)?);
             return Ok(score);
         }
 
@@ -728,7 +732,7 @@ pub trait Search<L,S,M>: SendInfo<L,S,M>
         } else {
             let start_alpha = alpha;
 
-            let stand_pat = Score::Value(evalutor.evalute(&self_partial_output)?);
+            let stand_pat = Score::Value(evalutor.evalute(&self_partial_output,env.eval_scale)?);
 
             if stand_pat >= beta {
                 return Ok(stand_pat);
@@ -3088,7 +3092,7 @@ impl<L,S,M> Search<L,S,M> for Recursive<L,S,M>
             // Razoring
             if gs.depth >= 1 && gs.pv.is_empty() {
                 if Score::Value(static_eval.get_or_insert_with(|| {
-                    evalutor.evalute(&gs.self_partial_output)
+                    evalutor.evalute(&gs.self_partial_output,env.eval_scale)
                 })?) < gs.alpha - 514 - 294 * gs.depth as i32 * gs.depth as i32 {
                     let s = self.qsearch(gs.teban,
                                          gs.pos,
@@ -3122,7 +3126,7 @@ impl<L,S,M> Search<L,S,M> for Recursive<L,S,M>
 
             if let Score::Value(beta) = gs.beta {
                 if gs.pv.is_empty() && gs.cut_node && static_eval.get_or_insert_with(|| {
-                    evalutor.evalute(&gs.self_partial_output)
+                    evalutor.evalute(&gs.self_partial_output,env.eval_scale)
                 })? >= beta - 18 * gs.depth as i32 + 390 && gs.current_depth >= gs.nmp_min_ply.unwrap_or(0) {
                     //let r = 7 + gs.depth / 3;
                     let r = 3 + gs.depth / 3;
@@ -3290,7 +3294,7 @@ impl<L,S,M> Search<L,S,M> for Recursive<L,S,M>
                         !Rule::in_check(gs.teban, gs.pos.get_state()) &&
                         !Rule::is_oute_move(gs.pos.get_state(), gs.teban, m) &&
                         Score::Value(gs.static_eval.get_or_insert_with(|| {
-                            evalutor.evalute(&gs.self_partial_output)
+                            evalutor.evalute(&gs.self_partial_output,env.eval_scale)
                         })? + self.futility_margin(gs.depth, m)) <= alpha {
                         continue;
                     }

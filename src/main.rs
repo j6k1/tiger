@@ -317,7 +317,7 @@ mod tests {
     use simdoperator::backend::common::SignInt;
     use crate::features::{HalfKP, HalfKPDiff};
     use crate::nn::{Evalutor, FEATURES_NUM};
-
+    use crate::player::DEFAULT_EVAL_SCALE;
     use super::*;
     #[derive(Default,Debug,PartialEq,Eq)]
     struct PerftResult {
@@ -394,7 +394,7 @@ mod tests {
             if depth == 0 {
                 result.nodes += 1;
 
-                black_box(evalutor.evalute(gs.self_partial_output)).unwrap();
+                black_box(evalutor.evalute(gs.self_partial_output,DEFAULT_EVAL_SCALE)).unwrap();
 
                 match m {
                     Some(LegalMove::To(m)) => {
